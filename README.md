@@ -2,7 +2,7 @@
 
 将中文文本和 LaTeX 公式排成横格手写页，导出为 PDF、PNG 或多页图片压缩包。Windows 桌面工作台集成了渲染、平板笔迹采集和本地模型训练。
 
-**v1.0 · Windows x64 · [MIT](LICENSE) · [使用指南](docs/USER_GUIDE.md)**
+**v1.0 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md)**
 
 ![使用系统字体生成的数学笔记示例](docs/demo.png)
 
@@ -62,6 +62,6 @@ npm.cmd run build:release --prefix desktop
 
 ## 隐私与许可
 
-笔迹、训练模型、配对码、诊断日志和渲染缓存可能含敏感信息。使用前请阅读[本地数据说明](docs/USER_GUIDE.md#数据与备份)。采集服务使用 HTTP，仅在可信网络按需开启。提交反馈请使用合成样本，避免发送真实笔迹和访问链接。
+笔迹、训练模型、配对码、诊断日志和渲染缓存可能含敏感信息。使用前请阅读[本地数据说明](docs/USER_GUIDE.md#六文件存放位置备份与隐私说明)。采集服务使用 HTTP，仅在可信网络按需开启。提交反馈请使用合成样本，避免发送真实笔迹和访问链接。
 
 项目代码采用 [MIT 许可](LICENSE)。Electron、MathJax、NumPy、Pillow、PyTorch 等依赖按各自的许可证使用。系统字体由本机提供。
