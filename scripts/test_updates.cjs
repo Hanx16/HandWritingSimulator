@@ -1,0 +1,69 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
+const {allowed,parseRelease,latest,probe,prepare,releases} = require('../desktop/updates.cjs');
+
+function zip(extra) {
+  const code = [
+    'import io, sys, zipfile',
+    'buf = io.BytesIO()',
+    'with zipfile.ZipFile(buf, "w") as z:',
+    '    for name in sys.argv[1:]: z.writestr(name, "example")',
+    'sys.stdout.buffer.write(buf.getvalue())'
+  ].join('\n');
+  return execFileSync('python',['-c',code,'HandWritingSimulator.exe','resources/app.asar',extra]);
+}
+
+async function test() {
+  const bytes = zip('LICENSE.txt');
+  const name = 'HandWritingSimulator-1.10.0-win.zip';
+  const url = releases+'/download/v1.10/'+name;
+  const asset = {name,state:'uploaded',browser_download_url:url,size:bytes.length,
+    digest:'sha256:'+createHash('sha256').update(bytes).digest('hex')};
+  const data = {draft:false,prerelease:false,tag_name:'v1.10',assets:[asset]};
+  const target = await latest(async requested=>{
+    const res = new Response(JSON.stringify(data));
+    Object.defineProperty(res,'url',{value:requested});
+    return res;
+  },'1.9.9');
+  assert(target.newer);
+  assert(!parseRelease(data,'1.10.0').newer);
+  assert(!parseRelease(data,'2.0.0').newer);
+  for (const change of [{prerelease:true},{draft:true},{tag_name:'v2.0/../x'}])
+    assert.throws(()=>parseRelease({...data,...change},'1.1.0'));
+  for (const change of [{digest:null},{browser_download_url:'https://example.org'},{size:2**30}])
+    assert.equal(parseRelease({...data,assets:[{...asset,...change}]},'1.1.0').asset,null);
+  assert(allowed(url));
+  assert(allowed('https://release-assets.githubusercontent.com/github-production-release-asset/123/file'));
+  assert(allowed('https://objects.githubusercontent.com/github-production-release-asset-2e65be/123/file'));
+  assert(allowed('https://ghproxy.net/'+url));
+  for (const bad of ['https://ghproxy.net/http://localhost','https://github.com.evil.invalid/test',
+    'http://github.com/','https://127.0.0.1/','https://github.com@127.0.0.1/','file:///tmp/a'])
+    assert(!allowed(bad));
+  const routes = await probe(async u=>new Response(u===url ? bytes : '<html>'),target.asset);
+  assert(routes[0].ms!==null && routes.slice(1).every(r=>r.ms===null));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'sim-update-test-'));
+  try {
+    const run = (payload,release=target,line='GitHub',signal=new AbortController().signal)=>
+      prepare(async ()=>new Response(payload),release,line,dir,signal,()=>{});
+    await assert.rejects(run(bytes,target,'https://localhost'),/未知/);
+    await assert.rejects(run(Buffer.alloc(bytes.length)),/SHA-256/);
+    await assert.rejects(run(bytes.subarray(0,3)),/SHA-256/);
+    await assert.rejects(run(bytes,target,'GitHub',AbortSignal.abort()),{name:'AbortError'});
+    for (const extra of ['../escape','userdata/test','D:/escape','aux.txt','file:stream']) {
+      const bad = zip(extra);
+      await assert.rejects(run(bad,{...target,asset:{...target.asset,size:bad.length,
+        sha:createHash('sha256').update(bad).digest('hex')}}));
+    }
+    assert.deepEqual(fs.readdirSync(dir),[]);
+    const folder = await run(bytes,target,'ghproxy.net');
+    assert.equal(fs.readFileSync(path.join(folder,'next','HandWritingSimulator.exe'),'utf8'),'example');
+    assert(!fs.existsSync(path.join(folder,'download.zip.part')));
+    console.log('Release validation, probes, integrity, cancellation and isolated extraction OK');
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+}
+test().catch(err=>{console.error(err);process.exitCode=1;});

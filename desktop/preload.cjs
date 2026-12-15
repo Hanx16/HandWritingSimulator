@@ -1,6 +1,13 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('hwApi', {
+  about: () => ipcRenderer.invoke('updates:about'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  probeUpdates: () => ipcRenderer.invoke('updates:probe'),
+  installUpdate: line => ipcRenderer.invoke('updates:install',line),
+  cancelUpdate: () => ipcRenderer.invoke('updates:cancel'),
+  openReleases: () => ipcRenderer.invoke('updates:releases'),
+  onUpdateProgress: cb => ipcRenderer.on('updates:progress',(_,data)=>cb(data)),
   winMinimize: () => ipcRenderer.invoke('win:minimize'),
   winToggleMaximize: () => ipcRenderer.invoke('win:toggleMaximize'),
   winIsMaximized: () => ipcRenderer.invoke('win:isMaximized'),
@@ -13,6 +20,9 @@ contextBridge.exposeInMainWorld('hwApi', {
 
   listProfiles: () => ipcRenderer.invoke('profiles:list'),
   importModelPack: () => ipcRenderer.invoke('profiles:import'),
+  copyPrompt: () => ipcRenderer.invoke('md:copyPrompt'),
+  pickSvg: () => ipcRenderer.invoke('md:pickSvg'),
+  filePath: file => webUtils.getPathForFile(file),
   pickMarkdown: () => ipcRenderer.invoke('md:pick'),
   readMarkdown: filePath => ipcRenderer.invoke('md:read', filePath),
   startRender: opts => ipcRenderer.invoke('render:start', opts),

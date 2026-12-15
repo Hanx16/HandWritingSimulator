@@ -153,6 +153,77 @@ function switchTab(tabName) {
   if (tabName === 'train') refreshTrainEnv();
 }
 
+// --- About and updates ---
+let portable = false;
+window.hwApi.about().then(info=>{
+  portable = info.packaged && info.arch==='x64';
+  $('brandVersion').textContent = 'v'+info.version+' · 统一中心线';
+  $('aboutVersion').textContent = 'v'+info.version+'  ·  Windows '+info.arch+'  ·  '+
+    (info.packaged?'便携版':'源码版')+'  ·  MIT 许可';
+  $('autoUpdateOption').hidden = !portable;
+  $('autoUpdate').checked = localStorage.getItem('autoUpdate')!=='off';
+  $('autoUpdate').onchange = ()=>localStorage.setItem('autoUpdate',$('autoUpdate').checked?'on':'off');
+  if (portable && $('autoUpdate').checked) $('checkUpdate').click();
+  else updateStatus('点击「检查更新」查询 GitHub 稳定版。');
+});
+$('openReleases').onclick = ()=>window.hwApi.openReleases();
+const updateLine = $('updateLine');
+function updateStatus(text,error=false) {
+  $('updateStatus').textContent = text;
+  $('updateStatus').classList.toggle('error',error);
+}
+async function updateTask(task) {
+  const controls = [$('checkUpdate'),$('probeUpdate'),$('installUpdate'),updateLine];
+  controls.forEach(el=>el.disabled=true);
+  try { await task(); }
+  catch (err) {
+    const reason = err.message.split('Error: ').pop();
+    updateStatus('操作未完成。'+reason+' 可检查网络、切换线路或打开 GitHub 发布页。',true);
+  } finally {
+    controls.forEach(el=>el.disabled=false);
+    $('cancelUpdate').hidden = true;
+  }
+}
+const probeHint = $('probeStatus').textContent;
+$('checkUpdate').onclick = ()=>updateTask(async ()=>{
+  $('releaseInfo').hidden = true;
+  updateStatus('正在查询 GitHub 最新稳定版…');
+  const {tag,notes,newer,asset} = await window.hwApi.checkUpdates();
+  updateStatus((newer?'发现新版 '+tag:'当前已是最新版本或更高版本，稳定版为 '+tag)+
+    (asset?' · '+(asset.size/1048576).toFixed(1)+' MiB':' · 官方文件或摘要不可用，已禁用安装。'));
+  $('releaseNotes').textContent = notes || '此版本暂无更新说明。';
+  $('releaseInfo').hidden = false;
+  $('updateAsset').hidden = !asset;
+  $('installUpdate').hidden = !newer || !portable;
+  $('navUpdateDot').hidden = !newer;
+  if (newer && !portable) $('updateStatus').textContent += ' · 源码版请使用 Git 更新。';
+  $('probeStatus').textContent = probeHint;
+  updateLine.replaceChildren(new Option('GitHub','GitHub'));
+  $('updateHash').textContent = asset ? 'SHA-256  '+asset.sha : '';
+});
+$('probeUpdate').onclick = ()=>updateTask(async ()=>{
+  $('probeStatus').textContent = '正在探测三条线路…';
+  const results = await window.hwApi.probeUpdates();
+  results.sort((a,b)=>(a.ms??Infinity)-(b.ms??Infinity));
+  const labels = results.map(r=>r.line+' · '+(r.ms===null?'未连通':r.ms+' ms'));
+  updateLine.replaceChildren(...results.map((r,i)=>{
+    const option = new Option(labels[i],r.line);
+    option.disabled = r.ms===null && r.line!=='GitHub';
+    return option;
+  }));
+  $('probeStatus').textContent = labels.join('　')+'。可手动切换线路。';
+});
+$('installUpdate').onclick = ()=>updateTask(async ()=>{
+  updateStatus('正在重新核实 GitHub 官方版本…');
+  $('cancelUpdate').hidden = false;
+  const restarting = await window.hwApi.installUpdate(updateLine.value);
+  updateStatus(restarting?'正在重启更新…':'已取消安装。');
+});
+$('cancelUpdate').onclick = ()=>window.hwApi.cancelUpdate();
+window.hwApi.onUpdateProgress(data=>{
+  updateStatus(data.unpacking?'SHA-256 校验通过，正在解压…':'正在从 '+updateLine.value+' 下载 · '+data.percent+'%');
+});
+
 // --- Tab navigation ---
 document.querySelectorAll('.nav-item').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -273,11 +344,49 @@ $('gapSlider').addEventListener('input', () => { $('gapVal').textContent = Numbe
 $('jitterSlider').addEventListener('input', () => { $('jitterVal').textContent = Number($('jitterSlider').value).toFixed(2); });
 $('btnRandSeed').addEventListener('click', () => { $('seedInput').value = Math.floor(Math.random() * 900000) + 100; });
 
+const circuitSample = [
+  '```circuit', 'R1 in out 10k right', 'C1 out GND 100n down',
+  'input in label="V_i"', 'output out label="V_o"', '```',
+].join('\n');
+
+function insertBlock(block) {
+  const editor = $('mdEditor');
+  const pos = editor.selectionEnd;
+  const prefix = pos && editor.value[pos-1] !== '\n' ? '\n' : '';
+  editor.setRangeText(prefix + block + '\n',pos,pos,'end');
+  editor.focus();
+}
+function insertSvg(text) {
+  insertBlock('```svg\n' + text.trim() + '\n```');
+}
+$('btnCircuit').addEventListener('click', () => insertBlock(circuitSample));
+$('btnSvg').addEventListener('click', async () => {
+  try {
+    const text = await window.hwApi.pickSvg();
+    if (text) insertSvg(text);
+  } catch (err) { setRenderStatus(err.message,'err'); }
+});
+$('btnAiPrompt').addEventListener('click', async () => {
+  try {
+    await window.hwApi.copyPrompt();
+    $('btnAiPrompt').textContent = '已复制';
+    setTimeout(() => { $('btnAiPrompt').textContent = '复制 AI 提示词'; },1800);
+  } catch (err) { setRenderStatus(err.message,'err'); }
+});
+
 $('btnLoadSample').addEventListener('click', () => {
   currentSourcePath = null;
   currentSourceName = 'sample_demo.md';
-  $('mdFileLabel').textContent = '已载入内置示例（含公式、联立方程组与中文）';
-  $('mdEditor').value = SAMPLE_MD;
+  $('mdFileLabel').textContent = '已载入示例（公式、电路与 SVG）';
+  $('mdEditor').value = [
+    SAMPLE_MD, '1-3 :icon[lightbulb] 一阶低通滤波器', circuitSample,
+    ':icon[check] 传递函数 $H(s)=\\dfrac{1}{1+sR_1C_1}$。', '阶跃响应',
+    '```svg width=650', '<svg viewBox="0 0 360 130" fill="none" stroke="black">',
+    '  <path d="M10 0 V110 H320 M312 105 L320 110 L312 115 M5 8 L10 0 L15 8"/>',
+    '  <path d="M10 110 C50 28 116 14 300 14"/>',
+    '  <text x="120" y="60">$1-e^{-t/\\tau}$</text><text x="332" y="114">t</text>',
+    '</svg>', '```',
+  ].join('\n');
 });
 
 $('btnPickMd').addEventListener('click', async () => {
@@ -298,8 +407,13 @@ dropZone.addEventListener('drop', async e => {
   dropZone.classList.remove('dragover');
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
+  if (/\.svg$/i.test(file.name)) {
+    if (file.size > 1048576) return setRenderStatus('SVG 文件需小于 1 MiB','err');
+    insertSvg(await file.text());
+    return;
+  }
   const text = await file.text();
-  currentSourcePath = file.path || null;
+  currentSourcePath = window.hwApi.filePath(file) || null;
   currentSourceName = file.name || 'dropped.md';
   $('mdFileLabel').textContent = `已拖入：${currentSourceName}`;
   $('mdEditor').value = text;
@@ -394,7 +508,7 @@ window.hwApi.onRenderEvent(evt => {
   if (evt.event === 'stage') {
     setRenderStatus(evt.message);
   } else if (evt.event === 'layout_done') {
-    setRenderStatus(`公式排版完成（${evt.paragraphs} 段 / ${evt.formulas} 个公式），正在逐页绘制中心线...`);
+    setRenderStatus(`排版完成（${evt.formulas} 个公式 / ${evt.diagrams || 0} 张图 / ${evt.icons || 0} 个图标），正在逐页绘制中心线...`);
   } else if (evt.event === 'page') {
     previewPages.push(evt.path);
     appendThumb(evt.path, evt.index);

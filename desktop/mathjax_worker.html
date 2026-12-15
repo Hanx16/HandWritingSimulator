@@ -5,6 +5,7 @@
   <title>MathJax Layout Worker</title>
 </head>
 <body>
+<script src="./figures.js"></script>
 <script>
   window.MathJax = { startup: { typeset: false }, svg: { fontCache: 'none' } };
   window.__initMathJax = function(scriptUrl) {
@@ -19,7 +20,7 @@
     return window.__mjxReady;
   };
 
-  window.__parseMarkdownToLayout = async function(source) {
+  window.__parseMarkdownToLayout = async function(blocks) {
     async function formula(tex) {
       const container = await MathJax.tex2svgPromise(tex, { display: true });
       document.body.append(container);
@@ -57,16 +58,32 @@
       return result;
     }
 
+
     const lines = [];
-    for (const line of source.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const chunks = line.split('$');
-      if (chunks.length % 2 !== 1) throw new Error('Unbalanced $ in ' + line);
-      const spans = [];
-      for (let i = 0; i < chunks.length; i++) {
-        if (chunks[i]) spans.push(i % 2 ? await formula(chunks[i]) : chunks[i]);
+    for (const {type,line,payload,width} of blocks) {
+      try {
+        if (type !== 'text') {
+          const figure = type==='svg' ? readSVG(payload,width || 760) : payload;
+          for (const label of figure.labels) {
+            if (label.tex) label.formula = await formula(label.tex);
+          }
+          lines.push([{diagram:type, width, ...figure}]);
+          continue;
+        }
+        const spans = [];
+        const chunks = payload.split('$');
+        for (let i = 0; i < chunks.length; i++) {
+          if (i%2) {
+            if (chunks[i]) spans.push(await formula(chunks[i]));
+          } else {
+            const pieces = chunks[i].split(/:icon\[([^\]]+)\]/g);
+            pieces.forEach((piece,j)=>{ if (piece) spans.push(j%2 ? inlineIcon(piece) : piece); });
+          }
+        }
+        if (spans.length) lines.push(spans);
+      } catch (err) {
+        throw Error('第 '+line+' 行：'+err.message);
       }
-      lines.push(spans);
     }
     return lines;
   };

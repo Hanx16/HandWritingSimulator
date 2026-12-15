@@ -38,7 +38,7 @@
         </div>
         <div>
           <div class="brand-title">手写工作台</div>
-          <div class="brand-sub">v2 统一中心线</div>
+          <div class="brand-sub" id="brandVersion">HandWritingSimulator</div>
         </div>
       </div>
 
@@ -68,6 +68,12 @@
           </svg>
           <span>模型训练</span>
           <span class="badge-dot train-dot" id="navTrainDot" hidden></span>
+        </button>
+        <button class="nav-item" data-tab="about">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.2"/>
+          </svg>
+          <span>关于与更新</span><span class="badge-dot" id="navUpdateDot" title="发现新版本" hidden></span>
         </button>
       </nav>
 
@@ -104,8 +110,13 @@
                 </div>
               </div>
               <div class="drop-zone" id="dropZone">
-                <div class="file-chip" id="mdFileLabel">未导入文件（支持拖拽 .md 到此处，或直接输入）</div>
+                <div class="file-chip" id="mdFileLabel">未导入文件（拖入 .md 打开文档，拖入 .svg 插图）</div>
                 <textarea id="mdEditor" spellcheck="false" placeholder="输入或拖入 Markdown + LaTeX，空行分段，行内公式用 $...$ 包裹，支持 \begin{cases} 联立方程组..."></textarea>
+              </div>
+              <div class="btn-row diagram-tools">
+                <button class="btn secondary small" id="btnCircuit">插入电路</button>
+                <button class="btn secondary small" id="btnSvg">插入 SVG</button>
+                <button class="btn ghost small" id="btnAiPrompt">复制 AI 提示词</button>
               </div>
             </div>
 
@@ -523,6 +534,47 @@
               <pre class="train-log" id="trainLogPre">等待任务启动...</pre>
             </div>
           </div>
+        </div>
+      </section>
+      <section class="page" id="page-about">
+        <div class="page-head"><h1>关于与更新</h1></div>
+        <div class="card about-brand">
+          <img src="../icon.png" alt="" width="64" height="64">
+          <div>
+            <h2>HandWritingSimulator</h2>
+            <p id="aboutVersion"></p>
+            <p>将 Markdown、数学公式与电路图排成手写笔记，支持平板采集和本地训练。</p>
+          </div>
+          <button id="openReleases" class="btn secondary">GitHub 发布页 ↗</button>
+        </div>
+        <div class="card update-panel">
+          <div class="card-head">
+            <h2>稳定版更新</h2>
+            <div class="update-controls">
+              <label id="autoUpdateOption" hidden><input type="checkbox" id="autoUpdate" checked> 启动时检查</label>
+              <button class="btn primary" id="checkUpdate">检查更新</button>
+            </div>
+          </div>
+          <div id="updateStatus" role="status">便携版启动时向 GitHub 查询最新稳定版。不会发送笔迹、文档或模型。</div>
+          <div id="releaseInfo" hidden>
+            <pre id="releaseNotes"></pre>
+            <div id="updateAsset" hidden>
+              <div class="update-controls">
+                <label for="updateLine">下载线路</label>
+                <select id="updateLine"><option>GitHub</option></select>
+                <button class="btn secondary" id="probeUpdate">探测线路</button>
+                <button class="btn primary" id="installUpdate" hidden>下载并重启更新</button>
+                <button class="btn secondary" id="cancelUpdate" hidden>取消</button>
+              </div>
+              <p id="probeStatus">默认直连。探测时会向 GitHub、ghproxy.net 和 gh-proxy.com 请求文件开头，按响应时间推荐线路。</p>
+              <code id="updateHash"></code>
+            </div>
+          </div>
+        </div>
+        <div class="card about-help">
+          <h2>便携版如何升级？</h2>
+          <p>启动时只检查版本。下载后核对 GitHub 官方大小和 SHA-256，确认重启后在原目录替换程序文件。</p>
+          <p>更新会保留 userdata 中的模型、采集记录和设置。请先保存文档，停止采集并等待后台任务完成。</p>
         </div>
       </section>
     </main>

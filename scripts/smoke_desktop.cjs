@@ -11,13 +11,32 @@ async function smoke() {
   });
   try {
     const win = await app.firstWindow();
+    await win.click('[data-tab="about"]');
+    await win.waitForFunction(()=>document.getElementById('aboutVersion').textContent.includes('1.1.0'));
+    assert(await win.isVisible('#checkUpdate'));
+    assert(!await win.isVisible('#installUpdate'));
+    await win.click('[data-tab="generate"]');
     await win.locator('#profileSelect option[value="builtin_kaiti"]').waitFor({ state: 'attached' });
     await win.selectOption('#profileSelect', 'builtin_kaiti');
+    // Intercept the application's clipboard write to avoid modifying the user's clipboard.
+    await app.evaluate(({clipboard})=>{clipboard.writeText = text => {global.promptText = text;};});
+    await win.click('#btnAiPrompt');
+    await win.waitForFunction(()=>document.querySelector('#btnAiPrompt').textContent === '已复制');
+    assert.match(await app.evaluate(()=>global.promptText),/HandWritingSimulator v1\.1/);
+    await win.fill('#mdEditor','before');
+    await win.click('#btnCircuit');
+    assert.match(await win.inputValue('#mdEditor'),/^before\n```circuit/);
     await win.click('#btnLoadSample');
+    await win.evaluate(()=>window.hwApi.onRenderEvent(evt=>{
+      if (evt.event==='done') window.smokeCoverage=evt.coverage;
+    }));
     await win.click('#btnRender');
     await win.waitForFunction(() => !document.querySelector('#btnRender').disabled, null, {timeout:45000});
     assert(await win.isEnabled('#btnExportPdf'), await win.textContent('#renderStatus'));
     await win.waitForFunction(() => document.querySelector('#previewImg').naturalWidth > 0);
+    const coverage = await win.evaluate(()=>window.smokeCoverage);
+    assert.equal(coverage.diagrams,2);
+    assert.equal(coverage.icons,2);
     console.log('Built-in preview:', await win.textContent('#previewMeta'));
     const stats = await win.evaluate(async () => {
       await window.hwApi.startCapture({ip:'127.0.0.1',port:18767,session:'smoke'});

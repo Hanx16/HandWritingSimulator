@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 90" stroke="black" fill="none">
+  <rect x="100" y="10" width="160" height="70" rx="6"/>
+  <path d="M4 45 H100 M260 45 H355"/>
+  <polyline points="92,39 100,45 92,51"/>
+  <polygon points="344,39 355,45 344,51" fill="black"/>
+  <g font-size="16" text-anchor="middle" fill="black" stroke="none">
+    <text x="51" y="34">$x(t)$</text>
+    <text x="180" y="51">线性系统</text>
+    <text x="305" y="34">$y(t)$</text>
+  </g>
+</svg>

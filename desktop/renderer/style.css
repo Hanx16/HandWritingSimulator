@@ -178,6 +178,21 @@ html, body {
 }
 .page { display: none; flex-direction: column; gap: 14px; height: 100%; }
 .page.active { display: flex; }
+#page-about { max-width: 920px; margin: 0 auto; height: auto; }
+#page-about .card { padding: 20px 22px; }
+#page-about p { margin: 6px 0 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+.about-brand, .update-controls { display: flex; align-items: center; gap: 14px; }
+.about-brand button { margin-left: auto; }
+#page-about .about-brand h2 { font-size: 19px; }
+#page-about #aboutVersion { color: var(--primary); font-weight: 600; }
+#releaseNotes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; background: var(--bg); border-radius: 8px; padding: 14px; font-family: inherit; font-size: 13px; line-height: 1.65; }
+.update-controls { flex-wrap: wrap; margin-top: 16px; }
+.card-head .update-controls { margin-top: 0; }
+#autoUpdateOption { font-size: 13px; color: var(--muted); }
+#updateLine { width: 230px; }
+#updateHash { display: block; margin-top: 10px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#updateStatus { overflow-wrap: anywhere; }
+#updateStatus.error { color: var(--danger); }
 
 .page-head {
   display: flex;
@@ -791,3 +806,6 @@ input[type="range"] { width: 100%; accent-color: var(--primary); margin: 2px 0; 
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.diagram-tools { margin-top: 10px; flex-wrap: wrap; }
+#btnAiPrompt { margin-left: auto; }

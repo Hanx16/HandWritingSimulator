@@ -1,0 +1,49 @@
+name: Publish Windows portable release
+on:
+  push:
+    tags: ['v1.1']
+
+permissions:
+  contents: write
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix renderer
+      - run: npm ci --prefix desktop
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: node scripts/test_updates.cjs
+      - run: python scripts/test_sketch.py
+      - run: python scripts/fetch_prior.py
+      - name: Freeze renderer
+        run: python -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
+      - run: npm run build:release --prefix desktop -- --publish never
+      - name: Check archive before publishing
+        run: python scripts/check_release.py release/v1.1/HandWritingSimulator-1.1.0-win.zip
+      - name: Publish only the checked archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = @'
+          Windows x64 便携版。下载 HandWritingSimulator-1.1.0-win.zip，完整解压到可写目录，双击 HandWritingSimulator.exe。升级前请备份旧版 userdata。
+
+          • 新增 SVG 手绘转换、行内图标、电路描述语法和信号框图。支持独立源、受控源与公共地线。
+          • 改进电感线圈、元件排布、手绘落笔与框图箭头。支持固定随机种子。
+          • 新增「复制 AI 提示词」与图文示例，随包附带 AI_PROMPT.md 和使用指南。
+          • 新增「关于与更新」，启动时自动检查 GitHub 稳定版，可探测直连与镜像。按官方 SHA-256 校验，确认重启后原位更新，保留个人数据。
+
+          使用系统字体，无个人笔迹或训练模型。包含 MakeMeAHanzi 公开笔顺数据和对应许可。程序未做 Windows 代码签名。电路图仅用于绘制，不提供仿真。
+          '@
+          gh release create v1.1 release/v1.1/HandWritingSimulator-1.1.0-win.zip --verify-tag --title "HandWritingSimulator v1.1" --notes $notes --latest

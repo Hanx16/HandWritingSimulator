@@ -2,11 +2,32 @@
 
 将中文文本和 LaTeX 公式排成横格手写页，导出为 PDF、PNG 或多页图片压缩包。Windows 桌面工作台集成了渲染、平板笔迹采集和本地模型训练。
 
-**v1.0 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md)**
+**v1.1 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
+
+[下载 Windows x64 便携版](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.1)　选择 `HandWritingSimulator-1.1.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
 
 ![使用系统字体生成的数学笔记示例](docs/demo.png)
 
 上图由 [示例文档](examples/demo.md) 和本机系统字体生成。仓库不附带个人笔迹、个人模型、课程笔记或字体文件。无需采集或训练就能试用。
+
+便携版启动时自动检查 GitHub 稳定版，可在「关于与更新」页关闭或手动检查。默认直连，可选「探测线路」比较 GitHub 和两个第三方镜像。程序按官方文件大小和 SHA-256 校验，确认重启后原位替换程序文件，保留 `userdata`。详见[更新说明](docs/USER_GUIDE.md#q7如何检查更新并保留个人数据)。
+
+## v1.1 手绘插图
+
+打开 [图文示例](examples/diagrams.md) 可以试用电路、曲线、系统框图和行内图标。使用相对路径时请把 [signal.svg](examples/signal.svg) 放在示例旁边。也可以直接点桌面端「载入示例」。想让 AI 代写时，点「复制 AI 提示词」，粘贴后在末尾加上题目。
+
+````markdown
+:icon[lightbulb] 一阶低通滤波器
+```circuit
+R1 in out 10k right
+C1 out GND 100n down
+input in label="V_i"
+output out label="V_o"
+```
+:icon[check] 传递函数 $H(s)=\dfrac{1}{1+sR_1C_1}$。
+````
+
+`svg` 代码块和本地 SVG 会转换为单色手绘线稿，图内标注使用当前字体。`circuit` 支持独立源、受控源和公共地线，见[电源与受控源示例](examples/sources.md)。当前只绘制原理图，不做电路仿真。语法和限制见[插图指南](docs/USER_GUIDE.md#插入手绘图和电路)。
 
 ## 从源码运行
 
@@ -37,7 +58,7 @@ npm.cmd start --prefix desktop
 .\.venv\Scripts\python.exe scripts/fetch_prior.py
 ```
 
-脚本下载固定版本，将笔顺和对应许可文件放入 `experiments/priors/makemeahanzi/`。此目录不进入 Git。安装后打包会包含这些资源及其许可证。数据遵循 [Arphic Public License](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/APL/english/ARPHICPL.TXT)，详见 [上游声明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)。
+脚本下载固定版本，将笔顺和对应许可文件放入 `experiments/priors/makemeahanzi/`。此目录不进入 Git。安装后打包会包含这些资源及其许可证。下方正式发布包检查要求已安装该数据。数据遵循 [Arphic Public License](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/APL/english/ARPHICPL.TXT)，详见 [上游声明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)。
 
 ## 验证和打包
 
@@ -46,19 +67,24 @@ npm.cmd start --prefix desktop
 ```powershell
 node scripts/smoke_desktop.cjs
 node capture/smoke.cjs
+node scripts/test_diagrams.cjs
+node scripts/test_updates.cjs
+.\.venv\Scripts\python.exe scripts/test_sketch.py
 .\.venv\Scripts\python.exe renderer/render_v2.py examples/demo.md output/demo
+.\.venv\Scripts\python.exe renderer/render_v2.py examples/diagrams.md output/diagrams
 ```
 
-构建 Windows 便携版时，建议使用独立的轻量渲染环境，避免把训练依赖带入包内。
+构建 Windows 便携版需使用 Windows 10/11 自带的 .NET Framework 4.x C# 编译器构建更新助手。建议使用独立的轻量渲染环境，避免把训练依赖带入包内。
 
 ```powershell
 python -m venv .pack_venv
 .\.pack_venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
 .\.pack_venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
-npm.cmd run build:release --prefix desktop
+npm.cmd run build:release --prefix desktop -- --publish never
+.\.pack_venv\Scripts\python.exe scripts/check_release.py release/v1.1/HandWritingSimulator-1.1.0-win.zip
 ```
 
-构建产物位于 `release/`，默认没有代码签名。可执行 `node scripts/smoke_desktop.cjs release/win-unpacked/HandWritingSimulator.exe` 验证解包版。测试会写入本地工作目录，请勿分发测试或使用过的目录。
+构建产物位于 `release/v1.1/`，默认没有代码签名。可执行 `node scripts/smoke_desktop.cjs release/v1.1/win-unpacked/HandWritingSimulator.exe` 验证解包版。测试会写入本地工作目录，请勿分发测试或使用过的目录。
 
 ## 隐私与许可
 

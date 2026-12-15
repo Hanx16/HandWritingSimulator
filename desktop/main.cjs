@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { parseDocument } = require('./markdown.cjs');
+const { app, clipboard, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -371,10 +372,83 @@ function createWindow() {
       sandbox: true,
     },
   });
+  mainWindow.on('close',e=>{
+    if (installing) {
+      e.preventDefault();
+      installing.abort();
+    }
+  });
   mainWindow.on('maximize', () => send('win:maximized', true));
   mainWindow.on('unmaximize', () => send('win:maximized', false));
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
+
+// Keep the release identity, destination and network requests in the main process.
+const updates = require('./updates.cjs');
+let release = null, installing = null, updateFetch, layingOut = false;
+function checkIdle() {
+  if (captureProc || renderProc || layingOut || trainProc || envSetupProc)
+    throw Error('请先停止采集，并等待渲染、训练或环境准备完成。');
+}
+function updateHandler(action,handler) {
+  ipcMain.handle('updates:'+action,async (event,...args)=>{
+    if (event.senderFrame!==mainWindow?.webContents.mainFrame) throw Error('无效的窗口。');
+    return handler(...args);
+  });
+}
+updateHandler('about',()=>({version:app.getVersion(),packaged:IS_PACKAGED,arch:process.arch}));
+updateHandler('releases',()=>shell.openExternal(updates.releases));
+updateHandler('check',async ()=>{
+  if (installing) throw Error('请先完成当前下载。');
+  updateFetch ||= updates.network(require('electron').session);
+  release = null;
+  release = await updates.latest(updateFetch,app.getVersion());
+  return release;
+});
+updateHandler('probe',()=>{
+  if (!release?.asset || installing) throw Error('请先检查更新。');
+  return updates.probe(updateFetch,release.asset);
+});
+updateHandler('cancel',()=>installing?.abort());
+updateHandler('install',async line=>{
+  if (!IS_PACKAGED || process.platform!=='win32' || process.arch!=='x64') throw Error('仅支持 Windows x64 便携版原位更新。');
+  checkIdle();
+  if (!release?.newer || !release.asset || installing || !updates.sources.includes(line))
+    throw Error('请先检查更新并选择有效线路。');
+  const target = release;
+  installing = new AbortController();
+  const root = path.dirname(app.getPath('exe'));
+  let stage;
+  try {
+    const current = await updates.latest(updateFetch,app.getVersion());
+    if (current.tag!==target.tag || current.asset?.sha!==target.asset.sha)
+      throw Error('发布信息已变化，请重新检查。');
+    const signal = AbortSignal.any([installing.signal,AbortSignal.timeout(15*60*1000)]);
+    stage = await updates.prepare(updateFetch,target,line,root,signal,
+      data=>send('updates:progress',data));
+    signal.throwIfAborted();
+    checkIdle();
+    const answer = await dialog.showMessageBox(mainWindow,{
+      type:'question',title:'重启更新',message:'已验证 '+target.tag+'，现在重启并替换程序文件？',
+      detail:'保留 userdata 和其他个人文件。未保存的编辑内容会丢失，请先保存。取消后将清理下载文件。',
+      buttons:['重启并更新','取消'],defaultId:1,cancelId:1
+    });
+    if (answer.response!==0 || signal.aborted) return false;
+    checkIdle();
+    mainWindow.setEnabled(false);
+    await updates.launchWorker(stage);
+    stage = null;
+    installing = null;
+    app.quit();
+    return true;
+  } catch (error) {
+    mainWindow?.setEnabled(true);
+    if (!installing?.signal.aborted) throw error;
+  } finally {
+    installing = null;
+    if (stage) await fs.promises.rm(stage,{recursive:true,force:true,maxRetries:3});
+  }
+});
 
 // --- Window control IPC (frameless titlebar) ---
 ipcMain.handle('win:minimize', () => {
@@ -478,6 +552,21 @@ ipcMain.handle('profiles:import', async () => {
   return { imported, profiles: listProfiles() };
 });
 
+ipcMain.handle('md:copyPrompt', () => {
+  const dir = IS_PACKAGED ? path.dirname(process.execPath) : RES_ROOT;
+  clipboard.writeText(fs.readFileSync(path.join(dir, 'AI_PROMPT.md'), 'utf8'));
+});
+
+ipcMain.handle('md:pickSvg', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title:'插入静态 SVG', filters:[{name:'SVG', extensions:['svg']}], properties:['openFile'],
+  });
+  if (result.canceled) return null;
+  const file = result.filePaths[0];
+  if (fs.statSync(file).size > 1048576) throw Error('SVG 文件需小于 1 MiB');
+  return fs.readFileSync(file,'utf8');
+});
+
 ipcMain.handle('md:pick', async () => {
   const defaultDir = IS_PACKAGED ? app.getPath('documents') : path.join(RES_ROOT, 'testsets');
   const res = await dialog.showOpenDialog(mainWindow, {
@@ -509,15 +598,7 @@ ipcMain.handle('render:start', async (_, opts) => {
   const content = String(opts.content || '');
   if (!content.trim()) throw new Error('Markdown 内容不能为空。');
 
-  const rawLines = content.split(/\r?\n/);
-  for (let i = 0; i < rawLines.length; i++) {
-    const l = rawLines[i];
-    if (!l.trim()) continue;
-    const count = (l.match(/\$/g) || []).length;
-    if (count % 2 !== 0) {
-      throw new Error(`第 ${i + 1} 行的行内公式 $ 符号未成对，请检查后重试。`);
-    }
-  }
+  const blocks = parseDocument(content, opts.sourcePath);
 
   fs.mkdirSync(JOBS_ROOT, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -531,7 +612,10 @@ ipcMain.handle('render:start', async (_, opts) => {
 
   // Step 1: Parse Markdown + LaTeX via Electron's built-in hidden Chromium MathJax worker
   send('render:event', { event: 'stage', stage: 'layout', message: '正在使用内置引擎解析 Markdown 与 LaTeX 公式...' });
-  const parsedLines = await parseMarkdownLayoutBuiltIn(content);
+  layingOut = true;
+  let parsedLines;
+  try { parsedLines = await parseMarkdownLayoutBuiltIn(blocks); }
+  finally { layingOut = false; }
   fs.writeFileSync(layoutJson, JSON.stringify(parsedLines), 'utf8');
 
   // Step 2: Run standalone render_v2.exe (zero Python required) or fallback to .venv python in dev
@@ -555,7 +639,7 @@ ipcMain.handle('render:start', async (_, opts) => {
   }
 
   let cmd, cli;
-  if (fs.existsSync(ENGINE_EXE)) {
+  if ((IS_PACKAGED || !fs.existsSync(VENV_PY)) && fs.existsSync(ENGINE_EXE)) {
     cmd = ENGINE_EXE;
     cli = commonArgs;
   } else if (fs.existsSync(VENV_PY)) {
@@ -985,7 +1069,24 @@ ipcMain.handle('train:cancel', async () => {
 });
 
 app.whenReady().then(() => {
+  const previousStage = process.env.HWS_CLEANUP;
+  delete process.env.HWS_CLEANUP;
+  if (IS_PACKAGED && /^\.hws-update-[a-zA-Z0-9]{6}$/.test(previousStage || '')) {
+    const folder = path.join(path.dirname(app.getPath('exe')),previousStage);
+    // Only remove the helper and an empty directory. Never delete a pending backup.
+    setTimeout(async ()=>{
+      try {
+        if ((await fs.promises.lstat(folder)).isSymbolicLink()) return;
+        await fs.promises.unlink(path.join(folder,'UpdateWorker.exe'));
+        await fs.promises.rmdir(folder);
+      } catch { /* Leave a busy or non-empty staging folder intact. */ }
+    },4000);
+  }
   createWindow();
+  if (process.env.HWS_ROLLBACK==='1') {
+    delete process.env.HWS_ROLLBACK;
+    dialog.showErrorBox('更新未完成','已恢复旧版。请关闭其他正在使用程序文件的窗口，确认目录可写后重试。');
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

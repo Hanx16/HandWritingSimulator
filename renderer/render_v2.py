@@ -20,6 +20,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sketch import sketch
 from numpy_models import (
     NumpySplitACVAE,
     NumpySplitBCVAE,
@@ -586,6 +587,8 @@ class DocumentRendererV2:
         self.ink_alpha = max(0.05, min(1.0, float(ink_alpha)))
         self.on_page_saved = on_page_saved
         self.rng = random.Random(seed)
+        self.sketch_rng = random.Random(seed)
+        self.placement_rng = random.Random(seed)
         self.proc_counts = Counter()
         self.total_instances = 0
         self.first_page_sw = 0.0
@@ -808,6 +811,131 @@ class DocumentRendererV2:
             result.append((length * sx + 10.0, items))
         return result
 
+    def _label_run(self, label):
+        """Measure a label once, with the very same sampled glyphs that will be inked."""
+        if "formula" in label:
+            blocks = self.layout_math_blocks(label["formula"])
+        else:
+            blocks = [self.layout_text_block(ch) for ch in label["text"]]
+        run, advance = [], 0
+        for width, boxes in blocks:
+            for k, obj, x, y, w, h, sx, sy, extra in boxes:
+                run.append((k, obj, x+advance, y, w, h, sx, sy, extra))
+            advance += width
+        return run, advance
+
+    def layout_figure(self, figure):
+        """Reserve one rectangle for strokes and labels so pagination keeps them together."""
+        if figure["diagram"] == "svg" and self.jitter and any("rect" in p for p in figure["paths"]):
+            labels = []
+            for src in figure["labels"]:
+                run, advance = self._label_run(src)
+                label = dict(src,run=(run,advance))
+                if run:
+                    w = max(b[2]+b[4] for b in run)-min(b[2] for b in run)
+                    h = max(b[3]+b[5] for b in run)-min(b[3] for b in run)
+                    label["ink_width"] = w*src["size"]/max(1,h)
+                labels.append(label)
+            figure = dict(figure,labels=labels)
+        figure = sketch(figure, self.sketch_rng, self.jitter)
+        points = [p for path in figure["paths"] for p in path["points"]]
+        left, top = map(min, zip(*points))
+        right, bottom = map(max, zip(*points))
+        items = defaultdict(list)
+        taken = []
+        if figure["diagram"] == "circuit":
+            for path in figure["paths"]:
+                for (x,y),(u,v) in zip(path["points"],path["points"][1:]):
+                    taken.append((min(x,u),min(y,v),max(x,u),max(y,v)))
+        for label in sorted(figure["labels"], key=lambda entry: entry.get("order",bool(entry.get("alternate")))):
+            run, advance = label["run"] if "run" in label else self._label_run(label)
+            if not run:
+                continue
+            lo = min(b[3] for b in run)
+            hi = max(b[3]+b[5] for b in run)
+            scale = label["size"] / max(1, hi-lo)
+            candidates = [(label["x"], label["y"], label["anchor"])]
+            if label.get("alternate"):
+                candidates.append(label["alternate"])
+            if figure["diagram"] == "circuit":
+                # Slide along the lead before falling back to the least obstructed side.
+                for cx, cy, align in candidates.copy():
+                    for delta in (-15, 15, -30, 30):
+                        candidates.append((cx+delta,cy,align) if align=="middle" else (cx,cy+delta,align))
+            best = None
+            for cx, cy, align in candidates:
+                anchor = {"middle": 0.5, "end": 1}.get(align, 0)
+                dx = cx - anchor * advance * scale
+                if label.get("block"):
+                    dx = cx - (min(b[2] for b in run)+max(b[2]+b[4] for b in run))*scale/2
+                dy = cy - (0 if label.get("baseline") else (lo+hi)*scale/2)
+                rect = (dx, dy+lo*scale, dx+advance*scale, dy+hi*scale)
+                overlap = sum((min(rect[2],r+5)-max(rect[0],l-5)) *
+                              (min(rect[3],b+5)-max(rect[1],t-5))
+                              for l,t,r,b in taken
+                              if rect[0]<r+5 and rect[2]>l-5 and rect[1]<b+5 and rect[3]>t-5)
+                if best is None or overlap < best[0]:
+                    best = overlap,dx,dy,rect
+                if not overlap:
+                    break
+            _,dx,dy,rect = best
+            taken.append(rect)
+            for k, obj, x, y, w, h, sx, sy, extra in run:
+                x, y, w, h = dx+x*scale, dy+y*scale, w*scale, h*scale
+                left, top = min(left,x), min(top,y)
+                right, bottom = max(right,x+w), max(bottom,y+h)
+                items[label.get("order",0)].append((k,obj,x,y,w,h,sx*scale,sy*scale,extra))
+
+        width, height = max(1,right-left), max(1,bottom-top)
+        target = figure.get("width") or (760 if figure["diagram"] == "svg" else width)
+        ratio = min(target/width, 1400/width, 1080/height)
+        room = W-width*ratio
+        x0, y0 = room/2, -32
+        if self.jitter:
+            # Start from a loose page indent instead of centering each diagram.
+            amount = min(1,self.jitter)
+            indent = self.placement_rng.uniform(0.12,0.44)
+            x0 += amount*(room-220)*(indent-0.5)
+            y0 += self.placement_rng.uniform(-9,9)*amount
+        # Reserve one figure rectangle, but write each label at its branch before
+        # the next stroke group. All groups share the same origin and page.
+        groups = defaultdict(list)
+        for path in figure["paths"]:
+            groups[path["order"]].append(path)
+        boxes = []
+        for order,paths in groups.items():
+            part = {"diagram":figure["diagram"],"paths":paths,"order":order}
+            boxes.append(("diagram",part,x0,y0,width*ratio,height*ratio,ratio,ratio,(left,top)))
+            for k,obj,x,y,w,h,sx,sy,extra in items[order]:
+                boxes.append((k,obj,x0+(x-left)*ratio,y0+(y-top)*ratio,w*ratio,h*ratio,sx*ratio,sy*ratio,extra))
+        return boxes
+
+    def draw_figure(self, draw, kind, figure, x, y, scale, origin):
+        if not figure.get("order"):
+            self.proc_counts[figure.get("diagram",kind)] += 1
+            self.total_instances += 1
+        pen = self.pen_px * (0.88 if kind == "icon" else 0.95)
+        if kind == "icon":
+            figure = sketch(dict(figure, diagram="svg", width=40), self.sketch_rng, self.jitter*0.4)
+        for path in figure["paths"]:
+            pts = [(x+(u-origin[0])*scale, y+(v-origin[1])*scale) for u,v in path["points"]]
+            if path.get("fill"):
+                draw.polygon([(round(u*AA),round(v*AA)) for u,v in pts], fill=255)
+                if figure["diagram"] == "circuit":
+                    continue
+            width = pen*path["pressure"]
+            if not self.jitter or len(pts) < 5:
+                draw_centerline_stroke(draw, pts, width)
+                continue
+            # Accumulate distance rather than point count so dense curves don't pulse.
+            start, distance, last = 0, 0, 0
+            for i in range(1, len(pts)):
+                distance += math.dist(pts[i-1], pts[i])
+                if distance-last >= 9 or i == len(pts)-1:
+                    pressure = 1 + 0.14*self.jitter*math.sin(path["phase"]+distance/25)
+                    draw_centerline_stroke(draw, pts[start:i+1], width*pressure)
+                    start, last = i, distance
+
     def compose(self, parsed_lines: list, out_dir: Path, pdf_name: str, paper_ruled_path: Path | None = None):
         if self.paper == "blank":
             paper_1x = Image.new("RGB", (W, H), (250, 248, 238))
@@ -854,7 +982,7 @@ class DocumentRendererV2:
             # Generate an organic smooth baseline drift wave across this line (mimics natural
             # freehand writing slope and gentle vertical float across the ruled paper line).
             x_left = min(b[2] for b in boxes)
-            j = self.jitter
+            j = 0 if boxes[0][0] == "diagram" else self.jitter
             row_y0 = self.rng.uniform(-2.6, 2.6) * j
             row_slope = self.rng.uniform(-0.0042, 0.0032) * j
             amp1 = self.rng.uniform(1.3, 2.8) * j
@@ -891,7 +1019,7 @@ class DocumentRendererV2:
                 if x1 > x0:
                     cur_top[x0:x1] = np.minimum(cur_top[x0:x1], iy)
             active = np.isfinite(cur_top)
-            min_vgap = 7.0
+            min_vgap = 30.0 if boxes[0][0] == "diagram" else 7.0
 
             while True:
                 needed = float(np.max(skyline[active] + min_vgap - cur_top[active])) if active.any() else 15.0
@@ -914,7 +1042,9 @@ class DocumentRendererV2:
                 assert 4 < ix and ix + gw < W - 4 and 5 < baseline + iy and baseline + iy + gh < H - 4, (
                     kind, getattr(obj, "char", obj), ix, baseline + iy, gw, gh
                 )
-                if kind == "proc":
+                if kind in ("diagram", "icon"):
+                    self.draw_figure(draw, kind, obj, ix, baseline+iy, sx_g, extra)
+                elif kind == "proc":
                     self.draw_procedural(draw, obj, ix, baseline + iy, gw, gh, extra)
                 else:
                     self.total_instances += 1
@@ -949,6 +1079,11 @@ class DocumentRendererV2:
 
         new_page()
         for line in parsed_lines:
+            if not line:
+                continue
+            if isinstance(line[0], dict) and "diagram" in line[0]:
+                flush(self.layout_figure(line[0]))
+                continue
             first_str = line[0] if isinstance(line[0], str) else ""
             m_q = re.match(r"^\d+-(\d+)", first_str)
             if m_q:
@@ -972,6 +1107,14 @@ class DocumentRendererV2:
                             boxes.append((kind, obj, x + u, v, gw, gh, sx_g, sy_g, extra))
                         last_text_ch = ch
                         x += width
+                elif "icon" in span:
+                    if x + 48 > W - 64:
+                        flush(boxes)
+                        boxes = []
+                        x = self.rng.uniform(116.0, 134.0)
+                    boxes.append(("icon",span,x+4,-38,40,40,1,1,(0,0)))
+                    x += 48
+                    last_text_ch = ""
                 else:
                     if s_idx > 0 and boxes and is_han(last_text_ch):
                         x += 6.0
@@ -1117,10 +1260,16 @@ def main():
     else:
         subprocess.run(["node", str(base_root / "renderer/layout.cjs"), str(src_path), str(layout_path)], check=True)
     parsed_lines = json.loads(layout_path.read_text("utf8"))
+    objects = [s for line in parsed_lines for s in line if isinstance(s, dict)]
+    counts = {
+        "formulas": sum("tex" in s for s in objects),
+        "diagrams": sum("diagram" in s for s in objects),
+        "icons": sum("icon" in s for s in objects),
+    }
     emit({
         "event": "layout_done",
         "paragraphs": len(parsed_lines),
-        "formulas": sum(isinstance(s, dict) for l in parsed_lines for s in l),
+        **counts,
     })
 
     emit({"event": "stage", "stage": "model", "message": "正在加载手写轨迹模型与字库..."})
@@ -1164,7 +1313,9 @@ def main():
 
     p1_sw = renderer.first_page_sw
 
-    chars = Counter(c for c in src_path.read_text("utf8") if is_han(c))
+    texts = [s for line in parsed_lines for s in line if isinstance(s, str)]
+    texts.extend(label.get("text", "") for s in objects for label in s.get("labels", []))
+    chars = Counter(c for text in texts for c in text if is_han(c))
     report = {
         "source": str(src_path.relative_to(base_root)) if src_path.is_relative_to(base_root) else str(src_path),
         "sha256": src_sha,
@@ -1186,7 +1337,7 @@ def main():
         "pages": len(pages),
         "questions": len(q_numbers),
         "paragraphs": len(parsed_lines),
-        "formulas": sum(isinstance(s, dict) for l in parsed_lines for s in l),
+        **counts,
         "rows": len(row_logs),
         "skipped_grid_rows": skipped_total,
         "avg_baseline_pitch_px": round(float(np.mean(pitches)), 2) if pitches else 0.0,

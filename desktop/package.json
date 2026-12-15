@@ -1,6 +1,6 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop workspace for personal handwriting synthesis and multi-tablet stylus capture.",
   "main": "main.cjs",
   "private": true,
@@ -9,7 +9,8 @@
     "build:release": "electron-builder --win zip dir --x64"
   },
   "dependencies": {
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -18,11 +19,16 @@
   "build": {
     "appId": "com.handwritingsimulator.desktop",
     "productName": "HandWritingSimulator",
+    "afterPack": "./program-files.cjs",
     "directories": {
-      "output": "../release"
+      "output": "../release/v1.1"
     },
     "files": [
       "main.cjs",
+      "updates.cjs",
+      "markdown.cjs",
+      "circuit.cjs",
+      "figures.js",
       "preload.cjs",
       "mathjax_worker.html",
       "icon.ico",
@@ -32,6 +38,10 @@
       "!build_engine/**/*"
     ],
     "extraFiles": [
+      {
+        "from": "../AI_PROMPT.md",
+        "to": "AI_PROMPT.md"
+      },
       {
         "from": "../docs/USER_GUIDE.md",
         "to": "使用指南.md"
