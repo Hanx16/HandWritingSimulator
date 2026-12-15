@@ -1,0 +1,21 @@
+{
+  "id": "builtin_kaiti",
+  "name": "内置标准正楷（默认）",
+  "description": "脱敏内置正楷字体（不含任何个人手写数据）；可点击右侧「导入模型」加载个人手写模型包，或在「模型训练」页训练专属手写风格。",
+  "engine": "render_v2",
+  "engine_mode": "kaiti",
+  "defaults": {
+    "pen_px": 3.6,
+    "han_gap": 4.2,
+    "jitter": 0.45,
+    "dot_period": true,
+    "paper": "ruled",
+    "ink_color": "#007AFF",
+    "ink_alpha": 1.0,
+    "seed": 810
+  },
+  "assets": {
+    "paper_ruled": "assets/paper_ruled.png",
+    "mmah_graphics": "experiments/priors/makemeahanzi/graphics.txt"
+  }
+}

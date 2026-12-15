@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HandWritingSimulator · 手写模拟工作台</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="window-frame">
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <img class="tb-icon" src="../icon.png" alt="">
+        <span class="tb-name">HandWritingSimulator</span>
+      </div>
+      <div class="titlebar-drag"></div>
+      <div class="win-controls">
+        <button class="win-btn" id="btnWinMin" aria-label="最小化" title="最小化">
+          <svg viewBox="0 0 12 12" width="11" height="11"><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+        <button class="win-btn" id="btnWinMax" aria-label="最大化" title="最大化 / 还原">
+          <svg id="iconMax" viewBox="0 0 12 12" width="11" height="11" fill="none"><rect x="2" y="2" width="8" height="8" rx="1.2" stroke="currentColor" stroke-width="1.25"/></svg>
+          <svg id="iconRestore" viewBox="0 0 12 12" width="11" height="11" fill="none" hidden>
+            <rect x="2" y="3.5" width="6.5" height="6.5" rx="1" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M4 3.5V2.4A1 1 0 0 1 5 1.5h4.6a1 1 0 0 1 1 1v4.6a1 1 0 0 1-1 1H8.5" stroke="currentColor" stroke-width="1.2"/>
+          </svg>
+        </button>
+        <button class="win-btn close" id="btnWinClose" aria-label="关闭" title="关闭">
+          <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark brand-mark-img">
+          <img src="../icon.png" alt="HandWritingSimulator">
+        </div>
+        <div>
+          <div class="brand-title">手写工作台</div>
+          <div class="brand-sub">v2 统一中心线</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="generate">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="8" y1="13" x2="16" y2="13"/>
+            <line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+          <span>手写生成</span>
+        </button>
+        <button class="nav-item" data-tab="capture">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19l7-7 3 3-7 7-3-3z"/>
+            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>
+            <path d="M2 2l7.586 7.586"/>
+          </svg>
+          <span>素材采集</span>
+          <span class="badge-dot" id="navCaptureDot" hidden></span>
+        </button>
+        <button class="nav-item" data-tab="train">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span>模型训练</span>
+          <span class="badge-dot train-dot" id="navTrainDot" hidden></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="pill-status" id="sidebarStatus">本地引擎就绪</div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <!-- ==================== PAGE 1: GENERATE ==================== -->
+      <section class="page active" id="page-generate">
+        <div class="page-head">
+          <div>
+            <h1>手写生成</h1>
+            <p>导入 Markdown + LaTeX 文档，选择手写字体模型并导出 PDF 或多页 PNG 压缩包。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn secondary" id="btnOpenJobDir" disabled>打开输出目录</button>
+            <button class="btn secondary" id="btnExportPng" disabled>导出当前页 PNG</button>
+            <button class="btn secondary" id="btnExportZip" disabled>导出图片 (ZIP)</button>
+            <button class="btn primary" id="btnExportPdf" disabled>导出 PDF</button>
+          </div>
+        </div>
+
+        <div class="gen-grid">
+          <!-- Left controls -->
+          <div class="panel control-col">
+            <div class="card">
+              <div class="card-head">
+                <h2>1. 导入 Markdown</h2>
+                <div class="btn-row">
+                  <button class="btn ghost small" id="btnLoadSample">载入示例</button>
+                  <button class="btn secondary small" id="btnPickMd">选择文件</button>
+                </div>
+              </div>
+              <div class="drop-zone" id="dropZone">
+                <div class="file-chip" id="mdFileLabel">未导入文件（支持拖拽 .md 到此处，或直接输入）</div>
+                <textarea id="mdEditor" spellcheck="false" placeholder="输入或拖入 Markdown + LaTeX，空行分段，行内公式用 $...$ 包裹，支持 \begin{cases} 联立方程组..."></textarea>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>2. 字体模型与参数</h2>
+                <button class="btn secondary small" id="btnImportModel">导入模型</button>
+              </div>
+              <div class="field">
+                <label for="profileSelect">字体模型档位</label>
+                <select id="profileSelect"></select>
+                <div class="field-hint" id="profileDesc"></div>
+              </div>
+
+              <div class="field ink-field">
+                <div class="label-row">
+                  <label>笔画颜色与透明度</label>
+                  <span class="ink-readout" id="inkReadout">
+                    <span class="ink-swatch-mini" id="inkSwatchMini"></span>
+                    <span id="inkReadoutText">#007AFF · 100%</span>
+                  </span>
+                </div>
+                <div class="ink-preset-row">
+                  <button class="ink-chip active" data-hex="#007AFF" title="经典蓝（默认）">
+                    <span class="dot" style="background:#007AFF"></span><span>蓝</span>
+                  </button>
+                  <button class="ink-chip" data-hex="#1C1F26" title="墨黑">
+                    <span class="dot" style="background:#1C1F26"></span><span>黑</span>
+                  </button>
+                  <button class="ink-chip" data-hex="#D12C2C" title="批改红">
+                    <span class="dot" style="background:#D12C2C"></span><span>红</span>
+                  </button>
+                  <button class="btn ghost small" id="btnToggleColorPanel" type="button">RGB 调色板 ▾</button>
+                </div>
+
+                <div class="color-panel" id="colorPanel" hidden>
+                  <div class="color-map-wrap">
+                    <canvas id="colorMapCanvas" width="360" height="124"></canvas>
+                    <div class="color-cursor" id="colorCursor"></div>
+                  </div>
+                  <div class="color-sliders">
+                    <div class="color-slider-row">
+                      <span>明度</span>
+                      <input type="range" id="colorBrightSlider" min="0" max="100" step="1" value="100">
+                      <span class="val" id="colorBrightVal">100%</span>
+                    </div>
+                    <div class="color-slider-row">
+                      <span>透明度</span>
+                      <input type="range" id="colorAlphaSlider" min="10" max="100" step="1" value="100">
+                      <span class="val" id="colorAlphaVal">100%</span>
+                    </div>
+                    <div class="color-hex-row">
+                      <span>RGB 十六进制</span>
+                      <input type="text" id="colorHexInput" value="#007AFF" maxlength="7" spellcheck="false">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="param-grid">
+                <div class="field">
+                  <div class="label-row">
+                    <label for="penSlider">笔宽 (px)</label>
+                    <span class="val" id="penVal">3.6</span>
+                  </div>
+                  <input type="range" id="penSlider" min="2.4" max="4.6" step="0.1" value="3.6">
+                </div>
+                <div class="field">
+                  <div class="label-row">
+                    <label for="gapSlider">汉字字距 (px)</label>
+                    <span class="val" id="gapVal">4.2</span>
+                  </div>
+                  <input type="range" id="gapSlider" min="1.5" max="8.0" step="0.1" value="4.2">
+                </div>
+                <div class="field">
+                  <div class="label-row">
+                    <label for="jitterSlider">手写自然扰动</label>
+                    <span class="val" id="jitterVal">1.00</span>
+                  </div>
+                  <input type="range" id="jitterSlider" min="0" max="1.5" step="0.05" value="1.0">
+                </div>
+                <div class="field">
+                  <label for="seedInput">随机种子</label>
+                  <div class="seed-row">
+                    <input type="number" id="seedInput" value="810" min="0" max="999999">
+                    <button class="btn ghost small" id="btnRandSeed" title="随机种子">随机</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="param-grid two-col">
+                <div class="field">
+                  <label for="paperSelect">纸张底图</label>
+                  <select id="paperSelect">
+                    <option value="ruled">Goodnotes 横格纸</option>
+                    <option value="blank">暖白无格纸</option>
+                  </select>
+                </div>
+                <div class="field toggle-field">
+                  <label for="dotPeriodChk">句号改用点 (.)</label>
+                  <input type="checkbox" id="dotPeriodChk" checked>
+                </div>
+              </div>
+
+              <div class="run-bar">
+                <button class="btn primary wide" id="btnRender">开始生成手写页</button>
+                <button class="btn danger" id="btnCancelRender" hidden>取消</button>
+              </div>
+              <div class="status-box" id="renderStatus">就绪 · 导入或输入 Markdown 后点击生成。</div>
+            </div>
+          </div>
+
+          <!-- Right preview -->
+          <div class="panel preview-col">
+            <div class="card preview-card">
+              <div class="preview-toolbar">
+                <div class="preview-meta" id="previewMeta">尚未生成预览</div>
+                <div class="preview-pager">
+                  <button class="btn ghost small" id="btnPrevPage" disabled>上一页</button>
+                  <span id="pageIndicator">0 / 0</span>
+                  <button class="btn ghost small" id="btnNextPage" disabled>下一页</button>
+                </div>
+              </div>
+
+              <div class="preview-stage" id="previewStage">
+                <div class="empty-state" id="emptyPreview">
+                  <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <rect x="8" y="6" width="32" height="36" rx="4"/>
+                    <line x1="15" y1="16" x2="33" y2="16"/>
+                    <line x1="15" y1="23" x2="30" y2="23"/>
+                    <line x1="15" y1="30" x2="25" y2="30"/>
+                  </svg>
+                  <p>生成完成后将在此实时逐页预览</p>
+                </div>
+                <img id="previewImg" alt="手写页预览" hidden>
+              </div>
+
+              <div class="thumb-strip" id="thumbStrip"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 2: CAPTURE ==================== -->
+      <section class="page" id="page-capture">
+        <div class="page-head">
+          <div>
+            <h1>训练素材采集</h1>
+            <p>一键开启局域网手写采集页，支持 iPad（Apple Pencil）及华为 / 小米 / 一加等安卓平板触控笔。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn secondary" id="btnRefreshCap">刷新网卡与会话</button>
+            <button class="btn secondary" id="btnExportCapture">导出 JSONL 快照</button>
+          </div>
+        </div>
+
+        <!-- Master toggle banner -->
+        <div class="card switch-banner">
+          <div class="switch-info">
+            <div class="status-pill off" id="capStatePill">采集服务未启动</div>
+            <div class="switch-desc" id="capStateDesc">打开右侧开关后将自动生成配对二维码，使用平板浏览器扫码即可开始书写采集。</div>
+          </div>
+          <label class="big-switch" aria-label="开启局域网采集服务">
+            <input type="checkbox" id="capMasterSwitch">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="cap-grid">
+          <!-- Left: QR & live telemetry -->
+          <div class="panel">
+            <div class="card qr-card">
+              <h2>平板扫码配对</h2>
+              <div class="qr-box" id="qrBox">
+                <div class="qr-placeholder" id="qrPlaceholder">开启上方采集开关后显示二维码</div>
+                <img id="qrImg" alt="采集配对二维码" hidden>
+              </div>
+
+              <div class="link-row" id="linkArea" hidden>
+                <input type="text" id="capLinkInput" readonly>
+                <button class="btn secondary small" id="btnCopyLink">复制链接</button>
+              </div>
+
+              <div class="adb-tip" id="adbTip" hidden>
+                <strong>安卓平板高刷直连（可选）：</strong>
+                <span>若校园网隔离或想解锁 Chrome 240Hz 合并采样，USB 连接平板后运行</span>
+                <code id="adbCmd">adb reverse tcp:8765 tcp:8765</code>
+                <span>并在平板 Chrome 打开</span>
+                <code id="adbLinkCode"></code>
+              </div>
+
+              <div class="telemetry-grid" id="capStatsGrid">
+                <div class="stat-tile">
+                  <div class="stat-label">已录入份数</div>
+                  <div class="stat-val" id="statSamples">—</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">总笔画数</div>
+                  <div class="stat-val" id="statStrokes">—</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">总采样点</div>
+                  <div class="stat-val" id="statPoints">—</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">最近设备</div>
+                  <div class="stat-val small-text" id="statDevice">等待连接</div>
+                </div>
+              </div>
+              <div class="status-box" id="capLogBox">所有原始笔迹均保存在本机 SQLite（WAL），不会上传至外部服务器。</div>
+            </div>
+          </div>
+
+          <!-- Right: Editable parameters -->
+          <div class="panel">
+            <div class="card">
+              <div class="card-head">
+                <h2>采集服务参数配置</h2>
+                <button class="btn ghost small" id="btnRotateKey">更换配对密钥</button>
+              </div>
+
+              <div class="field">
+                <label for="capIface">监听网卡 / IP 地址</label>
+                <select id="capIface"></select>
+              </div>
+
+              <div class="param-grid two-col">
+                <div class="field">
+                  <label for="capPort">监听端口</label>
+                  <input type="number" id="capPort" value="8765" min="1024" max="65535">
+                </div>
+                <div class="field">
+                  <label for="capTaskFilter">任务清单范围</label>
+                  <select id="capTaskFilter">
+                    <option value="all">完整采集（86 组 · 657 份）</option>
+                    <option value="intro,han,freq">仅汉字与高频复写</option>
+                    <option value="latin,math">仅字母数字与数学符号</option>
+                    <option value="line,formula">仅自然短句与公式</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="capSessionSelect">数据存储会话</label>
+                <div class="session-row">
+                  <select id="capSessionSelect"></select>
+                  <input type="text" id="capNewSession" placeholder="或输入新会话名（如 android_pad）">
+                </div>
+              </div>
+
+              <hr class="divider">
+              <h3 class="sub-heading">平板书写端默认策略（iPad / 华为 / 小米 / 一加）</h3>
+
+              <div class="field">
+                <label for="capInputMode">默认输入防误触模式</label>
+                <select id="capInputMode">
+                  <option value="pen">仅触控笔（推荐 · Chrome / Edge / Safari）</option>
+                  <option value="stylus-compat">安卓兼容笔（部分自带浏览器，按细笔尖过滤手掌）</option>
+                  <option value="all">允许手指与鼠标书写</option>
+                </select>
+              </div>
+
+              <div class="param-grid two-col">
+                <div class="field">
+                  <div class="label-row">
+                    <label for="capPenWidth">平板预览线宽</label>
+                    <span class="val" id="capPenWidthVal">2.65</span>
+                  </div>
+                  <input type="range" id="capPenWidth" min="1.6" max="4.5" step="0.05" value="2.65">
+                </div>
+                <div class="field">
+                  <div class="label-row">
+                    <label for="capPalmCooldown">手掌冷却窗 (ms)</label>
+                    <span class="val" id="capPalmVal">500</span>
+                  </div>
+                  <input type="range" id="capPalmCooldown" min="0" max="1200" step="50" value="500">
+                </div>
+              </div>
+
+              <div class="compat-note">
+                <strong>安卓平板书写建议：</strong>
+                优先使用 Chrome 或 Edge 浏览器，并在系统设置中关闭「全局手写转文字」（华为 FreeScript / 小米全局手写 / 一加全局手写 / Apple 随手写），可避免快速落笔被系统拦截。若服务运行中修改了上方参数，关闭再重新开启开关即可生效。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 3: TRAIN ==================== -->
+      <section class="page" id="page-train">
+        <div class="page-head">
+          <div>
+            <h1>模型训练</h1>
+            <p>后台自动检测或配置 Python + PyTorch 虚拟环境，将采集到的手写轨迹训练为专属字体模型。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn secondary" id="btnTrainRecheck">重新检测环境</button>
+            <button class="btn secondary" id="btnPickTrainPy">指定已有 Python</button>
+            <button class="btn secondary" id="btnGenFixPrompt">生成 AI 修复提示词</button>
+          </div>
+        </div>
+
+        <!-- Environment status banner -->
+        <div class="card env-banner">
+          <div class="env-info">
+            <div class="status-pill off" id="trainEnvPill">正在检测训练环境...</div>
+            <div class="switch-desc" id="trainEnvDesc">正在扫描本机 PyTorch、CUDA 驱动与 Python 虚拟环境...</div>
+          </div>
+          <div class="env-actions">
+            <select id="trainAccelSelect" title="环境安装加速后端">
+              <option value="auto">自动选择 (GPU/CPU)</option>
+              <option value="cuda">NVIDIA CUDA 版</option>
+              <option value="cpu">仅 CPU 版（体积较小）</option>
+            </select>
+            <button class="btn primary" id="btnSetupTrainEnv">一键准备训练环境</button>
+          </div>
+        </div>
+
+        <div class="train-grid">
+          <!-- Left: training params -->
+          <div class="panel control-col">
+            <div class="card">
+              <div class="card-head">
+                <h2>训练任务配置</h2>
+                <button class="btn ghost small" id="btnRefreshDatasets">刷新素材</button>
+              </div>
+
+              <div class="field">
+                <label for="trainDatasetSelect">训练素材来源</label>
+                <select id="trainDatasetSelect"></select>
+                <div class="field-hint">选择刚采集的会话时，启动前会自动从 SQLite 导出最新样本。</div>
+              </div>
+
+              <div class="field">
+                <label for="trainProfileName">新字体模型名称</label>
+                <input type="text" id="trainProfileName" placeholder="例如：练习本（留空自动命名）">
+              </div>
+
+              <div class="field">
+                <label for="trainModeSelect">训练范围</label>
+                <select id="trainModeSelect">
+                  <option value="both">完整训练（Split A 同字变化 + Split B 未见汉字，需笔顺数据）</option>
+                  <option value="split_a" selected>仅训练 Split A 同字变化模型（速度快）</option>
+                  <option value="split_b">仅训练 Split B 未见汉字模型（需笔顺数据）</option>
+                </select>
+              </div>
+
+              <div class="param-grid two-col">
+                <div class="field">
+                  <label for="trainEpochsA">Split A 训练轮数</label>
+                  <input type="number" id="trainEpochsA" value="220" min="1" max="1000">
+                </div>
+                <div class="field">
+                  <label for="trainEpochsB">Split B 训练轮数</label>
+                  <input type="number" id="trainEpochsB" value="180" min="1" max="1000">
+                </div>
+              </div>
+
+              <div class="field toggle-field compact-toggle">
+                <label for="trainUseLegacy">融合本地可选字库（library/glyphs.jsonl）</label>
+                <input type="checkbox" id="trainUseLegacy">
+              </div>
+
+              <div class="run-bar">
+                <button class="btn primary wide" id="btnStartTrain" disabled>开始训练模型</button>
+                <button class="btn danger" id="btnCancelTrain" hidden>中止</button>
+              </div>
+              <div class="status-box" id="trainStatusBox">请确认上方训练环境就绪后点击「开始训练模型」。训练完成后将自动导出免安装纯 NumPy 权重并注册到生成页。</div>
+            </div>
+          </div>
+
+          <!-- Right: progress, preview, logs & AI harness fix prompt -->
+          <div class="panel train-right-col">
+            <div class="card">
+              <div class="progress-head">
+                <span class="progress-stage" id="trainStageText">等待开始</span>
+                <span class="progress-metrics" id="trainMetricsBadge">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="trainProgressFill" style="width: 0%"></div>
+              </div>
+
+              <div class="train-preview-wrap" id="trainPreviewWrap" hidden>
+                <div class="train-preview-head">
+                  <h2>训练效果预览</h2>
+                  <div class="btn-row">
+                    <button class="btn secondary small" id="btnOpenTrainedDir">打开模型目录</button>
+                    <button class="btn primary small" id="btnUseTrainedProfile">去生成页使用该模型</button>
+                  </div>
+                </div>
+                <div class="train-preview-grid" id="trainPreviewGrid"></div>
+              </div>
+            </div>
+
+            <div class="card fix-prompt-card" id="fixPromptPanel" hidden>
+              <div class="card-head">
+                <h2>AI Harness 自动修复提示词</h2>
+                <div class="btn-row">
+                  <button class="btn primary small" id="btnCopyFixPrompt">复制提示词</button>
+                  <button class="btn ghost small" id="btnCloseFixPrompt">收起</button>
+                </div>
+              </div>
+              <div class="fix-prompt-hint">提示词仅在本机生成，可能包含用户名、文件路径、设备信息和日志。请在对外分享前检查并删除敏感内容。</div>
+              <textarea id="fixPromptText" readonly spellcheck="false"></textarea>
+            </div>
+
+            <div class="card log-card">
+              <div class="card-head">
+                <h2>后台运行日志</h2>
+                <div class="btn-row">
+                  <button class="btn ghost small" id="btnCopyTrainLogs">复制日志</button>
+                  <button class="btn ghost small" id="btnClearTrainLogs">清空</button>
+                </div>
+              </div>
+              <pre class="train-log" id="trainLogPre">等待任务启动...</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    </div>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

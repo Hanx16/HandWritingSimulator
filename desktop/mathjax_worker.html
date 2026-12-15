@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>MathJax Layout Worker</title>
+</head>
+<body>
+<script>
+  window.MathJax = { startup: { typeset: false }, svg: { fontCache: 'none' } };
+  window.__initMathJax = function(scriptUrl) {
+    if (window.__mjxReady) return window.__mjxReady;
+    window.__mjxReady = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = scriptUrl;
+      s.onload = () => MathJax.startup.promise.then(() => resolve(true), reject);
+      s.onerror = () => reject(new Error('Failed to load MathJax script: ' + scriptUrl));
+      document.head.appendChild(s);
+    });
+    return window.__mjxReady;
+  };
+
+  window.__parseMarkdownToLayout = async function(source) {
+    async function formula(tex) {
+      const container = await MathJax.tex2svgPromise(tex, { display: true });
+      document.body.append(container);
+      const fail = container.querySelector('[data-mml-node="merror"]');
+      if (fail) {
+        const msg = fail.getAttribute('data-mjx-error') || 'LaTeX syntax error';
+        container.remove();
+        throw new Error(tex + ' ' + msg);
+      }
+      const svg = container.querySelector('svg');
+      const v = svg.viewBox.baseVal;
+      const inv = svg.getScreenCTM().inverse();
+      const glyphs = [];
+      for (const elem of svg.querySelectorAll('path,rect,line,polygon,polyline,text')) {
+        if (elem.closest('defs')) continue;
+        const box = elem.getBBox();
+        const m = inv.multiply(elem.getScreenCTM());
+        const a = new DOMPoint(box.x, box.y).matrixTransform(m);
+        const b = new DOMPoint(box.x + box.width, box.y + box.height).matrixTransform(m);
+        const code = elem.getAttribute('data-c');
+        const char = code ? String.fromCodePoint(parseInt(code, 16)).normalize('NFKC') : elem.tagName;
+        const level = elem.closest('svg > g > g') || elem;
+        glyphs.push({
+          char,
+          code,
+          x: Math.min(a.x, b.x) - v.x,
+          y: Math.min(a.y, b.y),
+          w: Math.abs(b.x - a.x),
+          h: Math.abs(b.y - a.y),
+          top: level.getAttribute('data-mml-node'),
+        });
+      }
+      const result = { tex, width: v.width, asc: -v.y, desc: v.height + v.y, glyphs };
+      container.remove();
+      return result;
+    }
+
+    const lines = [];
+    for (const line of source.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const chunks = line.split('$');
+      if (chunks.length % 2 !== 1) throw new Error('Unbalanced $ in ' + line);
+      const spans = [];
+      for (let i = 0; i < chunks.length; i++) {
+        if (chunks[i]) spans.push(i % 2 ? await formula(chunks[i]) : chunks[i]);
+      }
+      lines.push(spans);
+    }
+    return lines;
+  };
+</script>
+</body>
+</html>

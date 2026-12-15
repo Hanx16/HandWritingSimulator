@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>笔迹采集 · 书写台</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<body>
+<header>
+ <div class="bar">
+  <div class="logo"><svg viewBox="0 0 36 36" width="34" height="34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 26c10-3 16-16 12-19-5-3-11 16-6 20s13-13 10-11-6 13 1 9l8-5" stroke-width="2.7"/><path d="M21 30h9" stroke-width="2"/></svg></div>
+  <b>笔迹采集</b><span class="sep"></span>
+  <button id="menu" class="icontext"><span data-icon="list"></span>任务目录</button>
+  <div class="spacer"></div>
+  <span id="sync" role="status">连接中</span>
+  <button id="settings" class="plain" aria-label="书写设置"><span data-icon="settings"></span></button>
+ </div>
+</header>
+<main id="desk" hidden>
+ <div class="heading"><div>
+   <div class="eyebrow" id="eyebrow"></div>
+   <h1 id="title"></h1>
+   <p id="tip"></p>
+  </div>
+  <div class="progress"><div><b id="filled"></b><span id="ratio"></span></div><progress id="meter" value="0" max="1"></progress></div>
+ </div>
+ <section class="book">
+   <div class="top"><div class="tools">
+     <span class="pen"><span data-icon="pen"></span><i></i>蓝墨水</span>
+     <button id="undo"><span data-icon="undo"></span>撤销</button>
+     <button id="redo"><span data-icon="redo"></span>重做</button>
+     <button id="clear"><span data-icon="erase"></span>重写<span id="scope"></span></button>
+    </div>
+    <button id="play"><span data-icon="play"></span><span id="playLabel">回放</span></button>
+   </div>
+   <div id="sheet"></div>
+ </section>
+ <footer>
+  <div class="telemetry" id="device"></div>
+  <div class="nav">
+   <button id="prev" aria-label="上一组"><span data-icon="left"></span>上一组</button>
+   <button id="skip">稍后补写</button>
+   <button id="next" class="primary"><span id="nextText">下一组</span><span data-icon="right"></span></button>
+  </div>
+ </footer>
+ <div id="notice" role="status"></div>
+</main>
+<section id="error" hidden><h2>暂时无法进入书写台</h2><p id="why"></p><button id="retry" class="primary">重新连接</button></section>
+<dialog id="panel">
+ <div class="row"><h2 id="panelTitle"></h2><button id="close" class="plain" aria-label="关闭"><span data-icon="close"></span></button></div>
+ <div id="options" hidden>
+  <label>输入过滤模式
+   <select id="inputMode">
+    <option value="pen">仅触控笔（推荐 · iPad/华为/小米/一加）</option>
+    <option value="stylus-compat">安卓兼容笔（按细笔尖过滤手掌）</option>
+    <option value="all">允许手指与鼠标</option>
+   </select>
+  </label>
+  <label>允许手指书写<input id="touch" type="checkbox"></label>
+  <p>默认只接受触控笔和鼠标，并在触控笔悬停/抬笔后启用手掌防误触冷却。安卓平板请优先使用 Chrome / Edge 浏览器，并关闭系统「全局手写转文字」（华为 FreeScript / 小米/一加全局手写 / Apple 随手写）。</p>
+  <h3>设备采样</h3><div id="report"></div>
+  <p>书写数据自动保存在电脑上。切换前请等右上角显示「已保存」。请勿同时在多个标签页编辑同一组。</p>
+  <button id="download">下载当前组备份</button>
+ </div>
+ <div id="catalog" hidden></div>
+</dialog>
+<script src="/app.js"></script>
+</body></html>
