@@ -3,6 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { circuit } = require('./circuit.cjs');
+const { plot } = require('./plot.cjs');
+const { block } = require('./block.cjs');
+const diagrams = {circuit, plot, block, svg:lines=>lines.join('\n')};
 
 function localSvg(name, sourcePath) {
   if (!sourcePath) throw Error('引用 SVG 时请先打开所在的 Markdown 文件，或直接插入 SVG 代码块');
@@ -23,17 +26,17 @@ function parseDocument(source, sourcePath) {
   for (let i = 0; i < input.length; i++) {
     const raw = input[i], line = i + 1, s = raw.trim();
     if (!s) continue;
-    const header = /^```(svg|circuit)(?:\s+width=(\d+))?$/i.exec(s);
+    const header = /^```(svg|circuit|plot|block)(?:\s+width=(\d+))?$/i.exec(s);
     if (header) {
       const type = header[1].toLowerCase(), width = header[2] ? Number(header[2]) : null;
       if (width !== null && (width < 160 || width > 1400)) throw Error('第 '+line+' 行：width 范围为 160–1400 像素');
       const body = [];
       while (++i < input.length && input[i].trim() !== '```') body.push(input[i]);
       if (i === input.length) throw Error('第 '+line+' 行：'+type+' 代码块缺少结束标记 ```');
-      const payload = type === 'svg' ? body.join('\n') : circuit(body, line);
+      const payload = diagrams[type](body,line,width);
       blocks.push({type, line, width, payload});
     } else if (/^```/.test(s)) {
-      throw Error('第 '+line+' 行：只支持 ```svg 或 ```circuit，可选 width=800。请去掉外层 Markdown 围栏');
+      throw Error('第 '+line+' 行：只支持 ```plot、```block、```svg 或 ```circuit，可选 width=800。请去掉外层 Markdown 围栏');
     } else if (s.startsWith('![')) {
       const image = /^!\[[^\]]*\]\((.+)\)$/.exec(s);
       if (!image) throw Error('第 '+line+' 行：SVG 图片引用需单独占一行');

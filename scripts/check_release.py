@@ -9,6 +9,7 @@ root = Path(__file__).resolve().parents[1]
 profiles = 'resources/models/profiles/'
 expected = {
     'AI_PROMPT.md': 'AI_PROMPT.md',
+    'PLOT_PROMPT.md': 'docs/PLOT_PROMPT.md',
     '使用指南.md': 'docs/USER_GUIDE.md',
     'LICENSE.txt': 'LICENSE',
     profiles+'builtin_kaiti.json': 'models/release_profiles/builtin_kaiti.json',

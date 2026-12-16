@@ -36,7 +36,7 @@ def symbol(path, rng, amount):
     def deviation(limit):
         return rng.uniform(-limit, limit)*amount
 
-    if role == "source-ring" and amount:
+    if role in ("source-ring", "sum") and amount:
         # Keep the four contact points while varying the quadrants of the loop.
         cx,cy = (pts[0][0]+pts[16][0])/2,(pts[0][1]+pts[16][1])/2
         pressure = [deviation(0.135) for _ in range(4)]
@@ -419,9 +419,11 @@ def _pen_end(line, reach, sideways, anchor=0):
 
 def sketch(figure, rng, jitter):
     """Warp shared coordinates together, then vary pen pressure and the bow of each line."""
+    is_plot = figure["diagram"] == "plot"
     is_svg = figure["diagram"] == "svg"
+    is_circuit = figure["diagram"] == "circuit"
     amount = min(1.5, jitter)
-    if is_svg and amount and any("rect" in path for path in figure["paths"]):
+    if (is_svg or figure["diagram"]=="block") and amount and any("rect" in path for path in figure["paths"]):
         figure = fit_blocks(figure, rng, amount)
     if amount and "branches" in figure:
         figure = place_branches(figure, rng, min(1,amount))
@@ -453,7 +455,7 @@ def sketch(figure, rng, jitter):
                 dx, dy = b[0]-a[0], b[1]-a[1]
                 length = math.hypot(dx,dy)
                 n = max(1, min(512, math.ceil(length/(4*unit))))
-                bow = rng.uniform(-0.019,0.019)*amount if n>1 and not is_svg else 0
+                bow = rng.uniform(-0.019,0.019)*amount if n>1 and is_circuit else 0
                 for i in range(n):
                     t = i/n
                     bend = 4*t*(1-t)*bow
@@ -480,7 +482,7 @@ def sketch(figure, rng, jitter):
                     back = amount*rng.uniform(6,15)
                     side = amount*rng.uniform(-1.8,1.8)
                     line.append((px-dx*back-dy*side,py-dy*back+dx*side))
-            if amount and not is_svg:
+            if amount and is_circuit:
                 if path.get("body") in ("resistor","bar","coil") and len(line)>6:
                     # The outer end is the shared node. Vary the component end only.
                     line.reverse()
@@ -500,22 +502,27 @@ def sketch(figure, rng, jitter):
                     # A separate pen lift for each ground bar.
                     shift = detail.uniform(-3.5,3.5)*amount
                     line = [(px+shift,py) for px,py in line]
+            weight = 1
+            if is_plot:
+                weight = 1.13 if role in ("trace","stem","impulse") else 0.84
             paths.append({"points":line, "order":path.get("order",0), "fill":path.get("fill",False),
-                          "pressure":1+amount*rng.uniform(-0.12,0.12),
+                          "pressure":weight*(1+amount*rng.uniform(-0.12,0.12)),
                           "phase":rng.uniform(0, 2*math.pi)})
+            if is_plot and role=="open":
+                paths[-1]["hollow"] = True
     labels = []
     for src in figure["labels"]:
         x,y = warp(src["x"],src["y"])
         label = dict(src,x=x,y=y)
-        if not is_svg:
+        if is_circuit:
             label["size"] *= 1+amount*rng.uniform(-0.08,0.08)
             label["y"] += amount*rng.uniform(-5,5)
             if not src.get("alternate"):
                 label["x"] += amount*rng.uniform(-8,8)
                 label["y"] -= amount*rng.uniform(0,17)
-            if src.get("alternate"):
-                u,v,anchor = src["alternate"]
-                label["alternate"] = (*warp(u,v),anchor)
+        if src.get("alternate"):
+            u,v,anchor = src["alternate"]
+            label["alternate"] = (*warp(u,v),anchor)
         labels.append(label)
     result = dict(figure, paths=paths, labels=labels)
     result.pop("sequence", None)

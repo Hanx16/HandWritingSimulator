@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sketch import sketch
+from blocks import layout_blocks
 from numpy_models import (
     NumpySplitACVAE,
     NumpySplitBCVAE,
@@ -572,6 +573,34 @@ def calibrate_mathjax_glyphs(glyphs: list) -> list:
     return out
 
 
+def figure_placement(boxes, row, previous_bottom):
+    """Try a figure at full size, then use the remaining page height if still legible."""
+    _, part, _, y, _, height, *_ = boxes[0]
+    first_top = previous_bottom + 30
+    top = max(first_top, 182 + row * 91.64 + y)
+    if top + height <= H - 15:
+        return top - y, 1.0
+    # Use the space above the next ruled line before shrinking. Leave half a
+    # line below a resized drawing so its ticks don't sit against the page edge.
+    if first_top + height <= H - 15:
+        return first_top - y, 1.0
+    scale = (H - 48 - first_top) / height
+    if scale < part["min_scale"]:
+        return None
+    return first_top - y, scale
+
+
+def scale_figure(boxes, factor):
+    """Scale strokes, labels and math together about the top centre of the ink bounds."""
+    if factor == 1:
+        return boxes
+    _, _, x, top, width, *_ = boxes[0]
+    centre = x + width / 2
+    return [(kind, obj, centre + (cx-centre)*factor, top + (cy-top)*factor,
+             w*factor, h*factor, sx*factor, sy*factor, extra)
+            for kind, obj, cx, cy, w, h, sx, sy, extra in boxes]
+
+
 class DocumentRendererV2:
     def __init__(self, engine: UnifiedGlyphEngine, pen_px: float = PEN_PX, han_gap: float = HAN_GAP,
                  seed: int = 810, jitter: float = 1.0, dot_period: bool = True,
@@ -826,28 +855,37 @@ class DocumentRendererV2:
 
     def layout_figure(self, figure):
         """Reserve one rectangle for strokes and labels so pagination keeps them together."""
-        if figure["diagram"] == "svg" and self.jitter and any("rect" in p for p in figure["paths"]):
+        is_block = figure["diagram"] == "block"
+        if is_block or (figure["diagram"] == "svg" and self.jitter and any("rect" in p for p in figure["paths"])):
             labels = []
             for src in figure["labels"]:
                 run, advance = self._label_run(src)
-                label = dict(src,run=(run,advance))
+                label = dict(src,run=(run,advance),ink_width=0)
+                if is_block and "frac" in src.get("tex",""):
+                    label["size"] = 46
                 if run:
                     w = max(b[2]+b[4] for b in run)-min(b[2] for b in run)
                     h = max(b[3]+b[5] for b in run)-min(b[3] for b in run)
-                    label["ink_width"] = w*src["size"]/max(1,h)
+                    label["ink_width"] = w*label["size"]/max(1,h)
                 labels.append(label)
             figure = dict(figure,labels=labels)
+            if is_block:
+                figure = layout_blocks(figure)
         figure = sketch(figure, self.sketch_rng, self.jitter)
         points = [p for path in figure["paths"] for p in path["points"]]
         left, top = map(min, zip(*points))
         right, bottom = map(max, zip(*points))
         items = defaultdict(list)
         taken = []
-        if figure["diagram"] == "circuit":
+        if figure["diagram"] in ("circuit","plot"):
             for path in figure["paths"]:
                 for (x,y),(u,v) in zip(path["points"],path["points"][1:]):
                     taken.append((min(x,u),min(y,v),max(x,u),max(y,v)))
-        for label in sorted(figure["labels"], key=lambda entry: entry.get("order",bool(entry.get("alternate")))):
+        def label_order(entry):
+            # Let a nearby breakpoint keep its number. Zero can use any quadrant.
+            return 2 if entry.get("crowdedOrigin") else entry.get("order",bool(entry.get("alternate")))
+
+        for label in sorted(figure["labels"], key=label_order):
             run, advance = label["run"] if "run" in label else self._label_run(label)
             if not run:
                 continue
@@ -857,6 +895,14 @@ class DocumentRendererV2:
             candidates = [(label["x"], label["y"], label["anchor"])]
             if label.get("alternate"):
                 candidates.append(label["alternate"])
+            if label.get("crowdedOrigin"):
+                candidates.extend((cx,cy-52,align) for cx,cy,align in candidates.copy())
+            elif figure["diagram"] == "plot" and label.get("alternate"):
+                # A crossing or a marked endpoint can cover both sides of a tick.
+                horizontal = label["anchor"] == "middle"
+                for offset in (13, -13, 22, -22):
+                    for cx, cy, align in candidates[:2]:
+                        candidates.append((cx+offset,cy,align) if horizontal else (cx,cy+offset,align))
             if figure["diagram"] == "circuit":
                 # Slide along the lead before falling back to the least obstructed side.
                 for cx, cy, align in candidates.copy():
@@ -887,8 +933,18 @@ class DocumentRendererV2:
                 items[label.get("order",0)].append((k,obj,x,y,w,h,sx*scale,sy*scale,extra))
 
         width, height = max(1,right-left), max(1,bottom-top)
-        target = figure.get("width") or (760 if figure["diagram"] == "svg" else width)
-        ratio = min(target/width, 1400/width, 1080/height)
+        # Protect whole labels, not individual subscripts or fraction bars.
+        smallest = min((label["size"] for label in figure["labels"]), default=math.inf)
+        readable = 0.5 * H_REF / max(1, smallest)
+        if figure.get("width"):
+            ratio = figure["width"] / width
+        else:
+            # Keep sketches compact without enlarging tiny SVG text beyond
+            # the original view or stretching a small circuit to a fixed width.
+            target = {"svg": 600, "plot": min(width,640), "block": min(width, 800)}.get(figure["diagram"], 0.84 * width)
+            ratio = max(min(target / width, 680 / height), min(1.0, readable))
+        ratio = min(ratio, 1400 / width, 1080 / height)
+        min_scale = max(0.60, min(1.0, readable / ratio))
         room = W-width*ratio
         x0, y0 = room/2, -32
         if self.jitter:
@@ -904,7 +960,7 @@ class DocumentRendererV2:
             groups[path["order"]].append(path)
         boxes = []
         for order,paths in groups.items():
-            part = {"diagram":figure["diagram"],"paths":paths,"order":order}
+            part = {"diagram":figure["diagram"],"paths":paths,"order":order,"min_scale":min_scale}
             boxes.append(("diagram",part,x0,y0,width*ratio,height*ratio,ratio,ratio,(left,top)))
             for k,obj,x,y,w,h,sx,sy,extra in items[order]:
                 boxes.append((k,obj,x0+(x-left)*ratio,y0+(y-top)*ratio,w*ratio,h*ratio,sx*ratio,sy*ratio,extra))
@@ -919,11 +975,15 @@ class DocumentRendererV2:
             figure = sketch(dict(figure, diagram="svg", width=40), self.sketch_rng, self.jitter*0.4)
         for path in figure["paths"]:
             pts = [(x+(u-origin[0])*scale, y+(v-origin[1])*scale) for u,v in path["points"]]
-            if path.get("fill"):
-                draw.polygon([(round(u*AA),round(v*AA)) for u,v in pts], fill=255)
+            hollow = path.get("hollow")
+            if path.get("fill") or hollow:
+                # Clear only the ink mask. Paper colour and ruled lines stay visible.
+                draw.polygon([(round(u*AA),round(v*AA)) for u,v in pts], fill=0 if hollow else 255)
                 if figure["diagram"] == "circuit":
                     continue
             width = pen*path["pressure"]
+            if hollow:
+                width = min(width, 4*scale)
             if not self.jitter or len(pts) < 5:
                 draw_centerline_stroke(draw, pts, width)
                 continue
@@ -975,7 +1035,10 @@ class DocumentRendererV2:
             if self.on_page_saved:
                 self.on_page_saved(len(pages), path)
 
-        def flush(boxes):
+        def next_grid(row_index, bottom):
+            return max(row_index + 1, int(math.floor((bottom - 182.0 + 38.0) / 91.64)) + 1)
+
+        def flush(boxes, following_figure=None):
             nonlocal row
             if not boxes:
                 return
@@ -1009,7 +1072,6 @@ class DocumentRendererV2:
                 drifted.append((kind, obj, ix, iy + dy, gw, gh, sx_g, sy_g, extra))
             boxes = drifted
 
-            top = min(b[3] for b in boxes)
             low = max(b[3] + b[5] for b in boxes)
             cur_top = np.full(W, np.inf, dtype=float)
             pad_x = 12
@@ -1019,10 +1081,18 @@ class DocumentRendererV2:
                 if x1 > x0:
                     cur_top[x0:x1] = np.minimum(cur_top[x0:x1], iy)
             active = np.isfinite(cur_top)
-            min_vgap = 30.0 if boxes[0][0] == "diagram" else 7.0
-
             while True:
-                needed = float(np.max(skyline[active] + min_vgap - cur_top[active])) if active.any() else 15.0
+                if boxes[0][0] == "diagram":
+                    placement = figure_placement(boxes, row, float(skyline.max()))
+                    if placement is None:
+                        save_page()
+                        new_page()
+                        continue
+                    baseline, factor = placement
+                    boxes = scale_figure(boxes, factor)
+                    low = boxes[0][3] + boxes[0][5]
+                    break
+                needed = float(np.max(skyline[active] + 7.0 - cur_top[active])) if active.any() else 15.0
                 baseline = 182.0 + row * 91.64
                 if needed > baseline + 22.0:
                     row += 1
@@ -1035,6 +1105,13 @@ class DocumentRendererV2:
                     save_page()
                     new_page()
                     continue
+                if following_figure and row:
+                    # Use the same fit decision for a caption as for the figure itself.
+                    bottom = baseline + low
+                    if figure_placement(following_figure, next_grid(row, bottom), max(bottom, float(skyline.max()))) is None:
+                        save_page()
+                        new_page()
+                        continue
                 break
 
             max_y = baseline + low
@@ -1074,15 +1151,16 @@ class DocumentRendererV2:
                     skyline[x0:x1] = np.maximum(skyline[x0:x1], baseline + iy + gh)
 
             row_logs.append({"page": len(pages) + 1, "row_idx": row, "baseline_y": round(baseline, 1)})
-            next_grid = int(math.floor((max_y - 182.0 + 38.0) / 91.64)) + 1
-            row = max(row + 1, next_grid)
+            row = next_grid(row, max_y)
 
         new_page()
-        for line in parsed_lines:
+        pending_figure = None
+        for index, line in enumerate(parsed_lines):
             if not line:
                 continue
             if isinstance(line[0], dict) and "diagram" in line[0]:
-                flush(self.layout_figure(line[0]))
+                flush(pending_figure or self.layout_figure(line[0]))
+                pending_figure = None
                 continue
             first_str = line[0] if isinstance(line[0], str) else ""
             m_q = re.match(r"^\d+-(\d+)", first_str)
@@ -1145,7 +1223,10 @@ class DocumentRendererV2:
                             boxes.append((kind, obj, x + u, v, gw, gh, sx_g, sy_g, extra))
                         last_text_ch = ""
                         x += width
-            flush(boxes)
+            after = parsed_lines[index+1] if index+1 < len(parsed_lines) else None
+            if after and isinstance(after[0], dict) and "diagram" in after[0]:
+                pending_figure = self.layout_figure(after[0])
+            flush(boxes, pending_figure)
         save_page()
 
         # Export multi-page image PDF via Pillow (zero PyMuPDF dependency; 264 DPI matches 455pt page width)

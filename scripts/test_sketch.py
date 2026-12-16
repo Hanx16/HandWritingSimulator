@@ -7,11 +7,87 @@ import random
 import sys
 import unittest
 
+from PIL import Image, ImageDraw
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "renderer"))
 from sketch import fit_blocks, pen_order, place_branches, sketch, symbol, winding
+from render_v2 import AA, DocumentRendererV2, H, figure_placement, scale_figure
+from blocks import layout_blocks
+
+
+class FigureLayoutTest(unittest.TestCase):
+    def layout(self, kind, width=None, size=30):
+        figure = {"diagram":kind, "width":width, "paths":[
+            {"points":[(0,0),(800,400)]}, {"points":[(800,400),(0,0)], "order":1}],
+            "labels":[{"x":100, "y":200, "anchor":"middle", "size":size,
+                       "run":([("proc","rect",0,0,30,30,1,1,None)],30)}]}
+        return DocumentRendererV2(None, jitter=0).layout_figure(figure)
+
+    def test_compact_defaults_and_manual_width(self):
+        for kind, expected in [("plot",640), ("svg",600), ("circuit",672)]:
+            self.assertAlmostEqual(self.layout(kind)[0][4], expected)
+            self.assertAlmostEqual(self.layout(kind,1200)[0][4], 1200)
+
+    def test_page_fit(self):
+        for kind in ("plot","circuit","svg"):
+            boxes = self.layout(kind, width=1200)
+            self.assertEqual(figure_placement(boxes, 0, 15)[1], 1)
+            # Use spare space above the grid line before shrinking.
+            self.assertEqual(figure_placement(boxes, 16, 1500)[1], 1)
+            baseline, factor = figure_placement(boxes, 18, 1650)
+            self.assertLess(factor, 1)
+            first, label, last = scale_figure(boxes, factor)
+            self.assertEqual(first[2:], last[2:])
+            self.assertAlmostEqual(baseline + first[3] + first[5], H - 48)
+            self.assertAlmostEqual(label[2] - first[2], (boxes[1][2] - boxes[0][2])*factor)
+            self.assertAlmostEqual(label[6], boxes[1][6]*factor)
+            self.assertIsNone(figure_placement(boxes, 20, 1900))
+            self.assertIsNone(figure_placement(self.layout(kind,1200,12), 18, 1650))
 
 
 class SketchTest(unittest.TestCase):
+    def test_endpoint_ink(self):
+        # A hole on an axis must clear both the axis and the curve, including
+        # after jitter and page fitting.
+        script = """
+        const {plot} = require('./desktop/plot.cjs');
+        console.log(JSON.stringify(plot(['open: (0,0)','closed: (1,0)','points: (0,0) (1,0)'],1)));
+        """
+        fig = json.loads(subprocess.check_output(
+            ["node","-e",script], cwd=Path(__file__).resolve().parents[1]))
+        fig.update(diagram="plot",labels=[])
+        for scale,jitter in [(1,0),(1,1.5),(0.6,1),(0.25,0)]:
+            renderer = DocumentRendererV2(None,jitter=jitter)
+            drawn = sketch(fig,renderer.sketch_rng,jitter)
+            ink = Image.new("L",(700*AA,400*AA))
+            renderer.draw_figure(ImageDraw.Draw(ink),"diagram",drawn,50,80,scale,(0,0))
+            def pixel(point):
+                x,y = point
+                return ink.getpixel((round((50+x*scale)*AA),round((80+y*scale)*AA)))
+            trace,ring,dot = drawn["paths"][-3:]
+            self.assertEqual(pixel(trace["points"][0]),0)
+            self.assertEqual(pixel(ring["points"][0]),255)
+            self.assertEqual(pixel(trace["points"][-1]),255)
+            self.assertTrue(dot["fill"])
+
+    def test_plot_alignment(self):
+        fig = {"diagram":"plot","labels":[],"paths":[
+            {"role":"trace","points":[(0,150),(80,0),(160,75),(240,75),(320,150)]},
+            {"role":"tick","points":[(0,150),(0,160)]},
+            {"role":"axis","points":[(80,180),(80,0)]},
+        ]}
+        def strokes(seed,amount):
+            return [p["points"] for p in sketch(fig,random.Random(seed),amount)["paths"]]
+        flat = strokes(2,0)[0]
+        self.assertTrue(all(y==75 for x,y in flat if 160<=x<=240))
+        self.assertEqual(strokes(2,0),strokes(5,0))
+        self.assertEqual(strokes(2,1),strokes(2,1))
+        self.assertNotEqual(strokes(2,1),strokes(5,1))
+        for seed in range(8):
+            line,tick,axis = strokes(seed,1.5)
+            self.assertEqual(line[0],tick[0])
+            self.assertIn(axis[-1],line)
+
     def test_coil(self):
         counts = set()
         for seed in range(24):
@@ -130,6 +206,38 @@ class SketchTest(unittest.TestCase):
         # Reach the middle tap with its vertical leg before returning across the bottom.
         layers = place_branches(fig,random.Random(23),1)["sequence"]
         self.assertEqual([p["order"] for p in layers if p["role"]=="return"],[2,4])
+
+    def test_block_routing(self):
+        script = """
+        const {block} = require('./desktop/block.cjs');
+        const data = [['series: A -> B'], ['parallel: A | - B'], ['series: G','feedback: - H -> F'],
+                      ['parallel: 1 | B | C','feedback: + 1']];
+        console.log(JSON.stringify(data.map(lines=>block(lines,1))));
+        """
+        figures = json.loads(subprocess.check_output(
+            ["node","-e",script], cwd=Path(__file__).resolve().parents[1]))
+        for fig in figures:
+            fig.update(diagram="block")
+            for label in fig["labels"]:
+                label["ink_width"] = 68
+        cascade, difference, closed, mixed = map(layout_blocks,figures)
+        def strokes(fig,role):
+            return [p["points"] for p in fig["paths"] if p["role"]==role]
+        self.assertEqual(len(strokes(cascade,"arrow")),3)
+        self.assertEqual(len(strokes(difference,"sum")),1)
+        self.assertEqual(len(strokes(difference,"sign")),3)
+        self.assertEqual(len(strokes(mixed,"sum")),2)
+        self.assertEqual(len(strokes(mixed,"junction")),2)
+        self.assertEqual(len(strokes(mixed,"frame")),2)
+        h,f = [closed["labels"][i] for i in closed["loop"]["boxes"]]
+        self.assertGreater(h["x"],f["x"])
+        self.assertGreater(h["y"],0)
+        self.assertEqual(strokes(closed,"arrow")[-1][1],strokes(closed,"link")[-1][-1])
+        for fig in (cascade,difference,closed,mixed):
+            tips = [p[1] for p in strokes(fig,"arrow")]
+            self.assertTrue(all(tip in [p[-1] for p in strokes(fig,"link")] for tip in tips))
+            drawn = sketch(fig,random.Random(810),1)
+            self.assertGreater(len(drawn["paths"]),len(fig["paths"]))
 
     def test_signal_blocks(self):
         rect = {"rect":[60,0,290,136],"points":[(60,0),(290,0),(290,136),(60,136),(60,0)]}

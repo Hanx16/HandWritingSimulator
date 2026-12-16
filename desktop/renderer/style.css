@@ -807,5 +807,4 @@ input[type="range"] { width: 100%; accent-color: var(--primary); margin: 2px 0; 
   word-break: break-all;
 }
 
-.diagram-tools { margin-top: 10px; flex-wrap: wrap; }
-#btnAiPrompt { margin-left: auto; }
+.diagram-tools { margin-top: 10px; display: grid; grid-template-columns: repeat(3, 1fr); }

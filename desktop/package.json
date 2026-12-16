@@ -1,6 +1,6 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Desktop workspace for personal handwriting synthesis and multi-tablet stylus capture.",
   "main": "main.cjs",
   "private": true,
@@ -21,13 +21,16 @@
     "productName": "HandWritingSimulator",
     "afterPack": "./program-files.cjs",
     "directories": {
-      "output": "../release/v1.1"
+      "output": "../release/v1.2"
     },
     "files": [
       "main.cjs",
       "updates.cjs",
       "markdown.cjs",
       "circuit.cjs",
+      "block.cjs",
+      "plot.cjs",
+      "plot-function.cjs",
       "figures.js",
       "preload.cjs",
       "mathjax_worker.html",
@@ -41,6 +44,10 @@
       {
         "from": "../AI_PROMPT.md",
         "to": "AI_PROMPT.md"
+      },
+      {
+        "from": "../docs/PLOT_PROMPT.md",
+        "to": "PLOT_PROMPT.md"
       },
       {
         "from": "../docs/USER_GUIDE.md",

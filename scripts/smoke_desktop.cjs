@@ -12,7 +12,7 @@ async function smoke() {
   try {
     const win = await app.firstWindow();
     await win.click('[data-tab="about"]');
-    await win.waitForFunction(()=>document.getElementById('aboutVersion').textContent.includes('1.1.0'));
+    await win.waitForFunction(version=>document.getElementById('aboutVersion').textContent.includes(version), require('../desktop/package.json').version);
     assert(await win.isVisible('#checkUpdate'));
     assert(!await win.isVisible('#installUpdate'));
     await win.click('[data-tab="generate"]');
@@ -22,11 +22,18 @@ async function smoke() {
     await app.evaluate(({clipboard})=>{clipboard.writeText = text => {global.promptText = text;};});
     await win.click('#btnAiPrompt');
     await win.waitForFunction(()=>document.querySelector('#btnAiPrompt').textContent === '已复制');
-    assert.match(await app.evaluate(()=>global.promptText),/HandWritingSimulator v1\.1/);
+    assert.match(await app.evaluate(()=>global.promptText),/HandWritingSimulator[\s\S]*```plot/);
     await win.fill('#mdEditor','before');
     await win.click('#btnCircuit');
     assert.match(await win.inputValue('#mdEditor'),/^before\n```circuit/);
+    await win.click('#btnPlot');
+    assert.match(await win.inputValue('#mdEditor'),/```plot\nxlabel: t/);
+    await win.click('#btnFunction');
+    assert((await win.inputValue('#mdEditor')).includes('fn: exp(-0.5*t)*sin(2*pi*t), 0, 4'));
+    await win.click('#btnBlock');
+    assert((await win.inputValue('#mdEditor')).includes('series: G(s)\nfeedback: - H(s)'));
     await win.click('#btnLoadSample');
+    assert((await win.inputValue('#mdEditor')).includes('impulse: (-2,2) (0,-1) (1,1)'));
     await win.evaluate(()=>window.hwApi.onRenderEvent(evt=>{
       if (evt.event==='done') window.smokeCoverage=evt.coverage;
     }));
@@ -35,7 +42,9 @@ async function smoke() {
     assert(await win.isEnabled('#btnExportPdf'), await win.textContent('#renderStatus'));
     await win.waitForFunction(() => document.querySelector('#previewImg').naturalWidth > 0);
     const coverage = await win.evaluate(()=>window.smokeCoverage);
-    assert.equal(coverage.diagrams,2);
+    assert.equal(coverage.diagrams,7);
+    assert.equal(coverage.procedural_counts.block,1);
+    assert.equal(coverage.procedural_counts.plot,4);
     assert.equal(coverage.icons,2);
     console.log('Built-in preview:', await win.textContent('#previewMeta'));
     const stats = await win.evaluate(async () => {

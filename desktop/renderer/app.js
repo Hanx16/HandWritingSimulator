@@ -344,6 +344,16 @@ $('gapSlider').addEventListener('input', () => { $('gapVal').textContent = Numbe
 $('jitterSlider').addEventListener('input', () => { $('jitterVal').textContent = Number($('jitterSlider').value).toFixed(2); });
 $('btnRandSeed').addEventListener('click', () => { $('seedInput').value = Math.floor(Math.random() * 900000) + 100; });
 
+const plotSample = [
+  '```plot', 'xlabel: t', 'ylabel: $x(t)$',
+  'points: (-1,0) (0,2) (1,1) (2,1) (3,0)', '```',
+].join('\n');
+const functionSample = [
+  '```plot', 'ylabel: $x(t)$', 'fn: exp(-0.5*t)*sin(2*pi*t), 0, 4', '```',
+].join('\n');
+const blockSample = [
+  '```block', 'input: R(s)', 'series: G(s)', 'feedback: - H(s)', 'output: Y(s)', '```',
+].join('\n');
 const circuitSample = [
   '```circuit', 'R1 in out 10k right', 'C1 out GND 100n down',
   'input in label="V_i"', 'output out label="V_o"', '```',
@@ -360,6 +370,9 @@ function insertSvg(text) {
   insertBlock('```svg\n' + text.trim() + '\n```');
 }
 $('btnCircuit').addEventListener('click', () => insertBlock(circuitSample));
+$('btnBlock').addEventListener('click', () => insertBlock(blockSample));
+$('btnPlot').addEventListener('click', () => insertBlock(plotSample));
+$('btnFunction').addEventListener('click', () => insertBlock(functionSample));
 $('btnSvg').addEventListener('click', async () => {
   try {
     const text = await window.hwApi.pickSvg();
@@ -377,15 +390,22 @@ $('btnAiPrompt').addEventListener('click', async () => {
 $('btnLoadSample').addEventListener('click', () => {
   currentSourcePath = null;
   currentSourceName = 'sample_demo.md';
-  $('mdFileLabel').textContent = '已载入示例（公式、电路与 SVG）';
+  $('mdFileLabel').textContent = '已载入示例（公式、电路、框图、波形与 SVG）';
   $('mdEditor').value = [
     SAMPLE_MD, '1-3 :icon[lightbulb] 一阶低通滤波器', circuitSample,
     ':icon[check] 传递函数 $H(s)=\\dfrac{1}{1+sR_1C_1}$。', '阶跃响应',
-    '```svg width=650', '<svg viewBox="0 0 360 130" fill="none" stroke="black">',
+    '```svg', '<svg viewBox="0 0 360 130" fill="none" stroke="black">',
     '  <path d="M10 0 V110 H320 M312 105 L320 110 L312 115 M5 8 L10 0 L15 8"/>',
     '  <path d="M10 110 C50 28 116 14 300 14"/>',
     '  <text x="120" y="60">$1-e^{-t/\\tau}$</text><text x="332" y="114">t</text>',
     '</svg>', '```',
+    '1-4 分段线性信号', plotSample,
+    '1-5 阻尼振荡', functionSample,
+    '1-6 负反馈系统', blockSample,
+    '1-7 分段信号', '```plot', 'ylabel: $f(t)$',
+    'fn: t+1, [-1, 0)', 'fn: t, [0, 1]', '```',
+    '1-8 冲激信号', '```plot', 'ylabel: $x(t)$',
+    'impulse: (-2,2) (0,-1) (1,1)', '```',
   ].join('\n');
 });
 

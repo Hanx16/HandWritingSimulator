@@ -2,9 +2,9 @@
 
 将中文文本和 LaTeX 公式排成横格手写页，导出为 PDF、PNG 或多页图片压缩包。Windows 桌面工作台集成了渲染、平板笔迹采集和本地模型训练。
 
-**v1.1 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
+**v1.2 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
 
-[下载 Windows x64 便携版](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.1)　选择 `HandWritingSimulator-1.1.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
+[下载 Windows x64 便携版](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.2)　选择 `HandWritingSimulator-1.2.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。已有 v1.1 的用户可直接在「关于与更新」中检查更新。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
 
 ![使用系统字体生成的数学笔记示例](docs/demo.png)
 
@@ -12,7 +12,31 @@
 
 便携版启动时自动检查 GitHub 稳定版，可在「关于与更新」页关闭或手动检查。默认直连，可选「探测线路」比较 GitHub 和两个第三方镜像。程序按官方文件大小和 SHA-256 校验，确认重启后原位替换程序文件，保留 `userdata`。详见[更新说明](docs/USER_GUIDE.md#q7如何检查更新并保留个人数据)。
 
-## v1.1 手绘插图
+## v1.2 新增系统框图和波形图
+
+点「插入框图」，用 `series` 表示串联，用 `parallel` 表示并联，可选 `feedback` 加一条反馈支路。下面的上路先经过 A 和 B，下路经过 C，两路相加后作单位负反馈。见[六个框图示例](examples/blocks.md)。
+
+````markdown
+```block
+parallel: A -> B | C
+feedback: - 1
+```
+````
+
+点「插入函数图」，填写表达式和区间即可画连续波形。点「插入折线图」可用 `points` 连接坐标，改用 `stem` 可画离散序列。见[函数示例](examples/functions.md)、[折线和离散序列示例](examples/plots.md)和[给 AI 的绘图短提示词](docs/PLOT_PROMPT.md)。
+
+````markdown
+```plot
+ylabel: $h(t)$
+fn: exp(-0.5*t)*sin(2*pi*t), 0, 4
+```
+````
+
+分段函数每段单写一行，`fn: t, [0, 1)` 表示左端实心、右端空心。也可用 `open: (0,0)`、`closed: (0,1)` 单独标点。见[四种分段波形](examples/piecewise.md)。
+
+冲激和箭头谱线用 `impulse`，每对坐标表示位置和权重。单位冲激写 `impulse: (0,1)`。等间隔冲激串写 `train: -6, 6, 2`，从 −6 到 6，每隔 2 画一个单位冲激。见[冲激与双边频谱示例](examples/impulses.md)。
+
+## 手绘插图
 
 打开 [图文示例](examples/diagrams.md) 可以试用电路、曲线、系统框图和行内图标。使用相对路径时请把 [signal.svg](examples/signal.svg) 放在示例旁边。也可以直接点桌面端「载入示例」。想让 AI 代写时，点「复制 AI 提示词」，粘贴后在末尾加上题目。
 
@@ -81,10 +105,10 @@ python -m venv .pack_venv
 .\.pack_venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
 .\.pack_venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
 npm.cmd run build:release --prefix desktop -- --publish never
-.\.pack_venv\Scripts\python.exe scripts/check_release.py release/v1.1/HandWritingSimulator-1.1.0-win.zip
+.\.pack_venv\Scripts\python.exe scripts/check_release.py release/v1.2/HandWritingSimulator-1.2.0-win.zip
 ```
 
-构建产物位于 `release/v1.1/`，默认没有代码签名。可执行 `node scripts/smoke_desktop.cjs release/v1.1/win-unpacked/HandWritingSimulator.exe` 验证解包版。测试会写入本地工作目录，请勿分发测试或使用过的目录。
+构建产物位于 `release/v1.2/`，默认没有代码签名。可执行 `node scripts/smoke_desktop.cjs release/v1.2/win-unpacked/HandWritingSimulator.exe` 验证解包版。测试会写入本地工作目录，请勿分发测试或使用过的目录。
 
 ## 隐私与许可
 
