@@ -304,6 +304,19 @@ class SketchTest(unittest.TestCase):
             self.assertIn(coil[0],side1)
             self.assertEqual(coil[-1],end[0])
 
+    def test_multichar_nfkc_glyphs(self):
+        from render_v2 import CHAR_ALIAS, KaitiFontProvider, PROCEDURAL_SHAPES
+        self.assertEqual(CHAR_ALIAS[" \u0307"], "⋅")
+        self.assertIn("⋅", PROCEDURAL_SHAPES)
+        self.assertEqual(CHAR_ALIAS[" \u0308"], "¨")
+        self.assertIn("¨", PROCEDURAL_SHAPES)
+        provider = KaitiFontProvider(jitter=0.0)
+        rng = random.Random(7)
+        for sample in (" \u0303", "''", "∫∫", "①", "Ω", "→"):
+            glyph = provider.make_glyph(sample, rng)
+            self.assertGreater(glyph.w, 0)
+            self.assertGreater(glyph.h, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Desktop workspace for personal handwriting synthesis and multi-tablet stylus capture.",
   "main": "main.cjs",
   "private": true,

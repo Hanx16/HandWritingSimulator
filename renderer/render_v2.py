@@ -51,9 +51,17 @@ CHAR_ALIAS = {
     "−": "-",
     "∣": "|",
     "。": ".",
+    " \u0307": "⋅",
+    "˙": "⋅",
+    "\u0307": "⋅",
+    " \u0308": "¨",
+    "\u0308": "¨",
+    " \u0304": "-",
+    "¯": "-",
+    "\u0304": "-",
 }
 
-PROCEDURAL_SHAPES = {"|", "∘", "、", ";", "rect", "∥", "...", "⋅"}
+PROCEDURAL_SHAPES = {"|", "∘", "、", ";", "rect", "∥", "...", "⋅", "¨"}
 FLAT_MATH_CHARS = {"-", "−", "="}
 TALL_DELIM_CHARS = {"(", ")", "[", "]", "{", "}", "|"}
 
@@ -140,7 +148,10 @@ class KaitiFontProvider:
             return self._cache[ch]
         canvas_sz = self._font_size * 3
         cjk_list, math_list = self._fonts
-        use_math = (ord(ch) > 127 and not is_han(ch) and ch not in "，。、；：？！（）【】《》“”‘’—…·")
+        use_math = any(
+            ord(x) > 127 and not is_han(x) and x not in "，。、；：？！（）【】《》“”‘’—…·"
+            for x in ch
+        )
         font_order = math_list if use_math else cjk_list
         best_crop = None
         for font in font_order:
@@ -671,6 +682,10 @@ class DocumentRendererV2:
             draw_centerline_stroke(draw, [(cx + rx * math.cos(t), cy + ry * math.sin(t)) for t in ts], pen * 0.92)
         elif c == "⋅":
             draw_centerline_stroke(draw, [(cx, cy), (cx + 0.3, cy + 0.3)], self.pen_px * 0.95)
+        elif c == "¨":
+            dx = max(2.2, w * 0.28)
+            for px in (cx - dx, cx + dx):
+                draw_centerline_stroke(draw, [(px, cy), (px + 0.3, cy + 0.3)], self.pen_px * 0.90)
         elif c == "...":
             for frac in (0.16, 0.50, 0.84):
                 px = x + frac * w
