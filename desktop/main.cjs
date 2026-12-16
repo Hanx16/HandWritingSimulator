@@ -9,6 +9,17 @@ const QRCode = require('qrcode');
 
 // Unified path resolver: seamlessly supports both dev mode and packaged portable Release.
 const IS_PACKAGED = app.isPackaged;
+const SINGLE_INSTANCE_OK = !IS_PACKAGED || process.env.HWS_ALLOW_MULTI === '1' || app.requestSingleInstanceLock();
+if (!SINGLE_INSTANCE_OK) {
+  app.quit();
+} else if (IS_PACKAGED) {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
 const RES_ROOT = IS_PACKAGED ? process.resourcesPath : path.resolve(__dirname, '..');
 
 function resolvePortableUserRoot() {
@@ -57,6 +68,7 @@ const TRAIN_SETTINGS_FILE = path.join(TRAIN_OUT_ROOT, 'train_settings.json');
 const JOBS_ROOT = IS_PACKAGED
   ? path.join(USER_ROOT, 'jobs')
   : path.join(RES_ROOT, 'output', 'desktop_jobs');
+const UPDATE_CACHE_DIR = path.join(USER_ROOT, 'update-cache');
 
 let mainWindow = null;
 let mathjaxWin = null;
@@ -378,6 +390,13 @@ function createWindow() {
       installing.abort();
     }
   });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (mathjaxWin && !mathjaxWin.isDestroyed()) {
+      mathjaxWin.destroy();
+      mathjaxWin = null;
+    }
+  });
   mainWindow.on('maximize', () => send('win:maximized', true));
   mainWindow.on('unmaximize', () => send('win:maximized', false));
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -425,12 +444,12 @@ updateHandler('install',async line=>{
       throw Error('发布信息已变化，请重新检查。');
     const signal = AbortSignal.any([installing.signal,AbortSignal.timeout(15*60*1000)]);
     stage = await updates.prepare(updateFetch,target,line,root,signal,
-      data=>send('updates:progress',data));
+      data=>send('updates:progress',data),UPDATE_CACHE_DIR);
     signal.throwIfAborted();
     checkIdle();
     const answer = await dialog.showMessageBox(mainWindow,{
       type:'question',title:'重启更新',message:'已验证 '+target.tag+'，现在重启并替换程序文件？',
-      detail:'保留 userdata 和其他个人文件。未保存的编辑内容会丢失，请先保存。取消后将清理下载文件。',
+      detail:'保留 userdata 和其他个人文件。未保存的编辑内容会丢失，请先保存。安装包已缓存在本地，若取消或重试无需重新下载。',
       buttons:['重启并更新','取消'],defaultId:1,cancelId:1
     });
     if (answer.response!==0 || signal.aborted) return false;
@@ -439,6 +458,10 @@ updateHandler('install',async line=>{
     await updates.launchWorker(stage);
     stage = null;
     installing = null;
+    if (mathjaxWin && !mathjaxWin.isDestroyed()) {
+      mathjaxWin.destroy();
+      mathjaxWin = null;
+    }
     app.quit();
     return true;
   } catch (error) {
@@ -1068,8 +1091,9 @@ ipcMain.handle('train:cancel', async () => {
   return stopped;
 });
 
-app.whenReady().then(() => {
+if (SINGLE_INSTANCE_OK) app.whenReady().then(() => {
   const previousStage = process.env.HWS_CLEANUP;
+  const rolledBack = process.env.HWS_ROLLBACK === '1';
   delete process.env.HWS_CLEANUP;
   if (IS_PACKAGED && /^\.hws-update-[a-zA-Z0-9]{6}$/.test(previousStage || '')) {
     const folder = path.join(path.dirname(app.getPath('exe')),previousStage);
@@ -1081,11 +1105,14 @@ app.whenReady().then(() => {
         await fs.promises.rmdir(folder);
       } catch { /* Leave a busy or non-empty staging folder intact. */ }
     },4000);
+    if (!rolledBack) {
+      fs.promises.rm(UPDATE_CACHE_DIR,{recursive:true,force:true}).catch(()=>{});
+    }
   }
   createWindow();
-  if (process.env.HWS_ROLLBACK==='1') {
+  if (rolledBack) {
     delete process.env.HWS_ROLLBACK;
-    dialog.showErrorBox('更新未完成','已恢复旧版。请关闭其他正在使用程序文件的窗口，确认目录可写后重试。');
+    dialog.showErrorBox('更新未完成','已恢复旧版。请关闭其他正在使用程序文件的窗口，确认目录可写后重试（已下载的安装包已保留在本地，重试无需重新下载）。');
   }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -63,7 +63,44 @@ async function test() {
     const folder = await run(bytes,target,'ghproxy.net');
     assert.equal(fs.readFileSync(path.join(folder,'next','HandWritingSimulator.exe'),'utf8'),'example');
     assert(!fs.existsSync(path.join(folder,'download.zip.part')));
-    console.log('Release validation, probes, integrity, cancellation and isolated extraction OK');
+
+    // Verify local update cache reuse, stale pruning, and corrupt cache recovery
+    const cacheDir = path.join(dir,'cache');
+    fs.mkdirSync(cacheDir,{recursive:true});
+    fs.writeFileSync(path.join(cacheDir,'0'.repeat(64)+'.zip'),'stale');
+    let fetchCalls = 0;
+    const countingFetch = async ()=>{ fetchCalls++; return new Response(bytes); };
+    const folder1 = await prepare(countingFetch,target,'GitHub',dir,new AbortController().signal,()=>{},cacheDir);
+    assert.equal(fetchCalls,1);
+    assert(!fs.existsSync(path.join(cacheDir,'0'.repeat(64)+'.zip')));
+    assert(fs.existsSync(path.join(cacheDir,target.asset.sha+'.zip')));
+    fs.rmSync(folder1,{recursive:true,force:true});
+
+    let sawCached = false;
+    const folder2 = await prepare(countingFetch,target,'GitHub',dir,new AbortController().signal,e=>{ if (e.cached) sawCached=true; },cacheDir);
+    assert.equal(fetchCalls,1,'Expected cached zip reuse without re-downloading');
+    assert(sawCached);
+    assert.equal(fs.readFileSync(path.join(folder2,'next','HandWritingSimulator.exe'),'utf8'),'example');
+    fs.rmSync(folder2,{recursive:true,force:true});
+
+    // Corrupt cached zip should automatically re-download and verify
+    fs.writeFileSync(path.join(cacheDir,target.asset.sha+'.zip'),Buffer.alloc(bytes.length));
+    const folder3 = await prepare(countingFetch,target,'GitHub',dir,new AbortController().signal,()=>{},cacheDir);
+    assert.equal(fetchCalls,2);
+    assert.equal(fs.readFileSync(path.join(folder3,'next','HandWritingSimulator.exe'),'utf8'),'example');
+    fs.rmSync(folder3,{recursive:true,force:true});
+
+    // Compile UpdateWorker.cs on Windows to ensure .NET 4.x compatibility
+    if (process.platform==='win32') {
+      const compiler = path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe');
+      if (fs.existsSync(compiler)) {
+        const outExe = path.join(dir,'UpdateWorker.exe');
+        execFileSync(compiler,['/nologo','/target:winexe','/optimize+','/out:'+outExe,path.join(__dirname,'..','desktop','UpdateWorker.cs')],{windowsHide:true});
+        assert(fs.statSync(outExe).size > 0);
+      }
+    }
+
+    console.log('Release validation, probes, integrity, cache reuse, worker compile and isolated extraction OK');
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 }
 test().catch(err=>{console.error(err);process.exitCode=1;});

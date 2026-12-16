@@ -138,16 +138,59 @@ async function unpack(file,dir,signal) {
   }
 }
 
-async function prepare(fetcher,release,line,parent,signal,report) {
-  const folder = await fs.promises.mkdtemp(path.join(parent,'.hws-update-'));
-  const file = path.join(folder,'download.zip.part');
+async function verifyFile(file,expectedSize,expectedSha,signal) {
   try {
-    await download(fetcher,release.asset,line,file,signal,percent=>report({percent}));
+    const stat = await fs.promises.stat(file);
+    if (!stat.isFile() || stat.size!==expectedSize) return false;
+    const sha = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) {
+      signal?.throwIfAborted();
+      sha.update(chunk);
+    }
+    return sha.digest('hex')===expectedSha;
+  } catch (err) {
+    if (err?.name==='AbortError') throw err;
+    return false;
+  }
+}
+
+async function prepare(fetcher,release,line,parent,signal,report,cacheDir=null) {
+  const folder = await fs.promises.mkdtemp(path.join(parent,'.hws-update-'));
+  let partFile = path.join(folder,'download.zip.part');
+  let archiveFile = partFile;
+  try {
+    if (cacheDir && /^[a-f0-9]{64}$/.test(release.asset.sha || '')) {
+      await fs.promises.mkdir(cacheDir,{recursive:true});
+      const cachedName = release.asset.sha + '.zip';
+      const cachedFile = path.join(cacheDir,cachedName);
+      partFile = path.join(cacheDir,release.asset.sha + '.zip.part');
+      // Remove stale cached zips from older releases.
+      for (const entry of await fs.promises.readdir(cacheDir).catch(()=>[])) {
+        if (entry!==cachedName && /\.(zip|part)$/i.test(entry)) {
+          await fs.promises.rm(path.join(cacheDir,entry),{force:true}).catch(()=>{});
+        }
+      }
+      if (await verifyFile(cachedFile,release.asset.size,release.asset.sha,signal)) {
+        report({percent:100,cached:true,unpacking:true});
+        archiveFile = cachedFile;
+      } else {
+        await fs.promises.rm(cachedFile,{force:true}).catch(()=>{});
+        await fs.promises.rm(partFile,{force:true}).catch(()=>{});
+        await download(fetcher,release.asset,line,partFile,signal,percent=>report({percent}));
+        await fs.promises.rename(partFile,cachedFile);
+        report({unpacking:true});
+        archiveFile = cachedFile;
+      }
+      await unpack(archiveFile,path.join(folder,'next'),signal);
+      return folder;
+    }
+    await download(fetcher,release.asset,line,partFile,signal,percent=>report({percent}));
     report({unpacking:true});
-    await unpack(file,path.join(folder,'next'),signal);
-    await fs.promises.unlink(file);
+    await unpack(partFile,path.join(folder,'next'),signal);
+    await fs.promises.unlink(partFile);
     return folder;
   } catch (err) {
+    if (cacheDir) await fs.promises.rm(partFile,{force:true}).catch(()=>{});
     await fs.promises.rm(folder,{recursive:true,force:true,maxRetries:3});
     throw err;
   }

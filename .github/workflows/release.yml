@@ -1,7 +1,7 @@
 name: Publish Windows portable release
 on:
   push:
-    tags: ['v1.2']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -9,13 +9,27 @@ permissions:
 
 jobs:
   portable:
-    if: github.ref == 'refs/tags/v1.2'
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify tag matches desktop/package.json
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $pkg = Get-Content desktop/package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $shortVer = ($ver -replace '\.0$', '')
+          if ($tag -ne "v$ver" -and $tag -ne "v$shortVer") {
+            throw "Git tag $tag does not match desktop/package.json version $ver"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "archive=release/out/HandWritingSimulator-$ver-win.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,28 +40,35 @@ jobs:
       - run: npm ci --prefix desktop
       - run: python -m pip install -r requirements.txt pyinstaller
       - run: node scripts/test_updates.cjs
+      - run: node scripts/test_diagrams.cjs
       - run: python scripts/test_sketch.py
       - run: python scripts/fetch_prior.py
       - name: Freeze renderer
         run: python -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
       - run: npm run build:release --prefix desktop -- --publish never
       - name: Check archive before publishing
-        run: python scripts/check_release.py release/v1.2/HandWritingSimulator-1.2.0-win.zip
+        run: python scripts/check_release.py ${{ steps.meta.outputs.archive }}
       - name: Publish only the checked archive
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCHIVE: ${{ steps.meta.outputs.archive }}
         shell: pwsh
         run: |
-          $notes = @'
-          Windows x64 便携版。已有 v1.1 的用户可打开「关于与更新」，检查更新并按提示重启。程序会保留 userdata，升级前建议备份。
+          $notes = @"
+          Windows x64 便携版。已有 v1.1 / v1.2 的用户可打开「关于与更新」，检查更新并按提示重启。程序会保留 userdata，升级前建议备份。
 
-          首次使用请下载 HandWritingSimulator-1.2.0-win.zip，完整解压到可写目录，双击 HandWritingSimulator.exe。v1.0 用户请手动升级。
+          首次使用请下载 HandWritingSimulator-$($env:VERSION)-win.zip，完整解压到可写目录，双击 HandWritingSimulator.exe。v1.0 用户请手动升级。
 
-          • 新增 plot 绘图语法，支持折线、函数曲线、离散序列、分段函数的空心与实心端点、冲激串和带权谱线。
-          • 新增 block 系统框图，支持串联、并联、求和与正负反馈。手绘边框根据标签宽度自动调整。
-          • 图形默认更紧凑，页尾优先收紧间距并适度缩图，减少整图换页造成的空白。
-          • 更新 AI 提示词，增加精简版 PLOT_PROMPT.md。点「载入示例」即可试用新语法。
+          • 修复关闭主窗口后隐藏排版窗口未销毁导致后台残留旧进程、进而阻止原位更新的问题。
+          • 便携版启用单实例锁，避免重复打开同一程序目录造成文件占用冲突。
+          • 更新助手（UpdateWorker）在替换文件前等待同目录全部子进程完全退出，并为文件替换增加短暂重试，避免误触发回滚。
+          • 新增本地更新包缓存（userdata/update-cache）：通过 SHA-256 校验的安装包会复用，取消或重试无需重新下载，更新成功后自动清理。
+          • 包含 v1.2 全部功能（plot 波形/函数/分段端点/冲激与谱线、block 系统框图、页尾自动缩图与紧凑分页）。
+
+          注：若你正从 v1.1 / v1.2 升级且提示「需要关闭旧版」，请先在任务管理器结束后台残留的 HandWritingSimulator.exe 进程后重试，升级至 v1.2.1 后不再复现。
 
           使用系统字体，不附带个人笔迹或训练模型。含 MakeMeAHanzi 公开笔顺数据与许可。程序未做 Windows 代码签名。
-          '@
-          gh release create v1.2 release/v1.2/HandWritingSimulator-1.2.0-win.zip --verify-tag --title "HandWritingSimulator v1.2" --notes $notes --latest
+          "@
+          gh release create $env:TAG $env:ARCHIVE --verify-tag --title "HandWritingSimulator $($env:TAG)" --notes $notes --latest

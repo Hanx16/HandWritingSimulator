@@ -221,7 +221,8 @@ $('installUpdate').onclick = ()=>updateTask(async ()=>{
 });
 $('cancelUpdate').onclick = ()=>window.hwApi.cancelUpdate();
 window.hwApi.onUpdateProgress(data=>{
-  updateStatus(data.unpacking?'SHA-256 校验通过，正在解压…':'正在从 '+updateLine.value+' 下载 · '+data.percent+'%');
+  if (data.cached) updateStatus('已命中本地缓存且 SHA-256 校验通过，正在解压…');
+  else updateStatus(data.unpacking?'SHA-256 校验通过，正在解压…':'正在从 '+updateLine.value+' 下载 · '+data.percent+'%');
 });
 
 // --- Tab navigation ---
