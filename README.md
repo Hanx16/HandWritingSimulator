@@ -2,15 +2,21 @@
 
 将中文文本和 LaTeX 公式排成横格手写页，导出为 PDF、PNG 或多页图片压缩包。Windows 桌面工作台集成了渲染、平板笔迹采集和本地模型训练。
 
-**v1.2.2 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
+**v1.3 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
 
-[下载 Windows x64 便携版](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.2.2)　选择 `HandWritingSimulator-1.2.2-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。已有 v1.1 / v1.2 的用户可直接在「关于与更新」中检查更新。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
+[下载 Windows x64 便携版](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.3)　选择 `HandWritingSimulator-1.3.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。已有 v1.1 或 v1.2 系列的用户可直接在「关于与更新」中检查更新。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
 
 ![使用系统字体生成的数学笔记示例](docs/demo.png)
 
 上图由 [示例文档](examples/demo.md) 和本机系统字体生成。仓库不附带个人笔迹、个人模型、课程笔记或字体文件。无需采集或训练就能试用。
 
 便携版启动时自动检查 GitHub 稳定版，可在「关于与更新」页关闭或手动检查。默认直连，可选「探测线路」比较 GitHub 和两个第三方镜像。程序按官方文件大小和 SHA-256 校验，确认重启后原位替换程序文件，保留 `userdata`。详见[更新说明](docs/USER_GUIDE.md#q7如何检查更新并保留个人数据)。
+
+## v1.3 排版与自然手绘
+
+- 连续插图用「图 3-1(a)」「图 3-1(b)」这样的图题，软件会优先把它们排在同一页。为减少页尾留白，会先收紧间距、适当缩小插图，再考虑分开排版。
+- 独立题号尽量跟随下一行正文。行末只剩几个字符时，软件会尝试小幅压缩行宽。
+- 函数图默认采用「自然手绘」，波形和折线带有轻微偏差，实心点用小圈涂成。需要核对坐标时可切换到「精确作图」。
 
 ## v1.2 新增系统框图和波形图
 
@@ -105,7 +111,7 @@ python -m venv .pack_venv
 .\.pack_venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
 .\.pack_venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
 npm.cmd run build:release --prefix desktop -- --publish never
-.\.pack_venv\Scripts\python.exe scripts/check_release.py release/out/HandWritingSimulator-1.2.2-win.zip
+.\.pack_venv\Scripts\python.exe scripts/check_release.py release/out/HandWritingSimulator-1.3.0-win.zip
 ```
 
 构建产物位于 `release/out/`，默认没有代码签名。可执行 `node scripts/smoke_desktop.cjs release/out/win-unpacked/HandWritingSimulator.exe` 验证解包版。测试会写入本地工作目录，请勿分发测试或使用过的目录。

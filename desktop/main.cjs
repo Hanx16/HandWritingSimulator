@@ -650,6 +650,7 @@ ipcMain.handle('render:start', async (_, opts) => {
     '--pen', String(opts.penPx ?? 3.6),
     '--han-gap', String(opts.hanGap ?? 4.2),
     '--jitter', String(opts.jitter ?? 1.0),
+    '--plot-style', opts.plotStyle ?? 'natural',
     '--dot-period', opts.dotPeriod === false ? '0' : '1',
     '--paper', opts.paper === 'blank' ? 'blank' : 'ruled',
     '--ink-color', String(opts.inkColor || '#007AFF'),

@@ -20,7 +20,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sketch import sketch
+from sketch import PLOT_STYLES, sketch
 from blocks import layout_blocks
 from numpy_models import (
     NumpySplitACVAE,
@@ -612,11 +612,74 @@ def scale_figure(boxes, factor):
             for kind, obj, cx, cy, w, h, sx, sy, extra in boxes]
 
 
+def plan_rows(rows, row, skyline, compact_scale=None):
+    """Try a group without drawing or changing the caller's page."""
+    skyline = skyline.copy()
+    plan = []
+    for boxes in rows:
+        if boxes[0][0] == "diagram":
+            previous_bottom = float(skyline.max())
+            if compact_scale is None:
+                placement = figure_placement(boxes, row, previous_bottom)
+                if placement is None:
+                    return None
+                baseline, factor = placement
+            else:
+                # Use the space between rules, keeping a small gap under the caption.
+                _, part, _, y, _, height, *_ = boxes[0]
+                factor = max(compact_scale, part["min_scale"])
+                top = max(150, previous_bottom + 24)
+                if top + height * factor > H - 15:
+                    return None
+                baseline = top - y
+            boxes = scale_figure(boxes, factor)
+        else:
+            needed = 15.0
+            for _, _, ix, iy, gw, *_ in boxes:
+                x0 = max(0, math.floor(ix) - 12)
+                x1 = min(W, math.ceil(ix + gw) + 12)
+                if x1 > x0:
+                    needed = max(needed, float(skyline[x0:x1].max()) + 7 - iy)
+            while row <= 21 and needed > 182 + row * 91.64 + 22:
+                row += 1
+            baseline = max(182 + row * 91.64, needed)
+            if row > 21 or baseline + max(b[3]+b[5] for b in boxes) > H - 15:
+                return None
+
+        plan.append((boxes, row, baseline))
+        for _, _, ix, iy, gw, gh, *_ in boxes:
+            x0 = max(0, math.floor(ix))
+            x1 = min(W, math.ceil(ix + gw))
+            if x1 > x0:
+                skyline[x0:x1] = np.maximum(skyline[x0:x1], baseline + iy + gh)
+        bottom = baseline + max(b[3]+b[5] for b in boxes)
+        row = max(row + 1, math.floor((bottom - 182 + 38) / 91.64) + 1)
+    return plan, row, skyline
+
+
+def fit_short_tail(rows):
+    """Keep a few trailing characters on the previous line if they nearly fit."""
+    if len(rows) < 2:
+        return
+    prev, tail = rows[-2:]
+    if len(tail) > 3 or any(b[0] == "icon" for b in prev + tail):
+        return
+    left = min(b[2] for b in prev)
+    shift = max(b[2]+b[4] for b in prev) + HAN_GAP - min(b[2] for b in tail)
+    right = max(b[2]+b[4] for b in tail) + shift
+    factor = min(1, (W - 40 - left) / (right - left))
+    if factor < 0.95:
+        return
+    rows[-2:] = [[(k, obj, left+(x+dx-left)*factor, y, w*factor, h, sx*factor, sy, extra)
+                  for boxes, dx in ((prev, 0), (tail, shift))
+                  for k, obj, x, y, w, h, sx, sy, extra in boxes]]
+
+
 class DocumentRendererV2:
     def __init__(self, engine: UnifiedGlyphEngine, pen_px: float = PEN_PX, han_gap: float = HAN_GAP,
                  seed: int = 810, jitter: float = 1.0, dot_period: bool = True,
                  paper: str = "ruled", ink_rgb: tuple[int, int, int] = BLUE,
-                 ink_alpha: float = 1.0, on_page_saved=None):
+                 ink_alpha: float = 1.0, on_page_saved=None, plot_style="natural"):
         self.engine = engine
         self.pen_px = pen_px
         self.han_gap = han_gap
@@ -625,6 +688,7 @@ class DocumentRendererV2:
         self.paper = paper
         self.ink_rgb = tuple(int(max(0, min(255, c))) for c in ink_rgb)
         self.ink_alpha = max(0.05, min(1.0, float(ink_alpha)))
+        self.plot_style = plot_style
         self.on_page_saved = on_page_saved
         self.rng = random.Random(seed)
         self.sketch_rng = random.Random(seed)
@@ -886,7 +950,7 @@ class DocumentRendererV2:
             figure = dict(figure,labels=labels)
             if is_block:
                 figure = layout_blocks(figure)
-        figure = sketch(figure, self.sketch_rng, self.jitter)
+        figure = sketch(figure, self.sketch_rng, self.jitter, self.plot_style)
         points = [p for path in figure["paths"] for p in path["points"]]
         left, top = map(min, zip(*points))
         right, bottom = map(max, zip(*points))
@@ -906,7 +970,10 @@ class DocumentRendererV2:
                 continue
             lo = min(b[3] for b in run)
             hi = max(b[3]+b[5] for b in run)
-            scale = label["size"] / max(1, hi-lo)
+            # SVG text uses a font size and baseline. A thin minus sign's ink
+            # height is only a fraction of the font size.
+            size = max(H_REF, hi-lo) if label.get("baseline") else max(1, hi-lo)
+            scale = label["size"] / size
             candidates = [(label["x"], label["y"], label["anchor"])]
             if label.get("alternate"):
                 candidates.append(label["alternate"])
@@ -1050,17 +1117,11 @@ class DocumentRendererV2:
             if self.on_page_saved:
                 self.on_page_saved(len(pages), path)
 
-        def next_grid(row_index, bottom):
-            return max(row_index + 1, int(math.floor((bottom - 182.0 + 38.0) / 91.64)) + 1)
-
-        def flush(boxes, following_figure=None):
-            nonlocal row
-            if not boxes:
-                return
+        def drift(boxes):
             # Generate an organic smooth baseline drift wave across this line (mimics natural
             # freehand writing slope and gentle vertical float across the ruled paper line).
             x_left = min(b[2] for b in boxes)
-            j = 0 if boxes[0][0] == "diagram" else self.jitter
+            j = self.jitter
             row_y0 = self.rng.uniform(-2.6, 2.6) * j
             row_slope = self.rng.uniform(-0.0042, 0.0032) * j
             amp1 = self.rng.uniform(1.3, 2.8) * j
@@ -1085,51 +1146,9 @@ class DocumentRendererV2:
             for kind, obj, ix, iy, gw, gh, sx_g, sy_g, extra in boxes:
                 dy = drift_at(ix + gw / 2.0)
                 drifted.append((kind, obj, ix, iy + dy, gw, gh, sx_g, sy_g, extra))
-            boxes = drifted
+            return drifted
 
-            low = max(b[3] + b[5] for b in boxes)
-            cur_top = np.full(W, np.inf, dtype=float)
-            pad_x = 12
-            for _, _, ix, iy, gw, gh, _, _, _ in boxes:
-                x0 = max(0, int(math.floor(ix)) - pad_x)
-                x1 = min(W, int(math.ceil(ix + gw)) + pad_x)
-                if x1 > x0:
-                    cur_top[x0:x1] = np.minimum(cur_top[x0:x1], iy)
-            active = np.isfinite(cur_top)
-            while True:
-                if boxes[0][0] == "diagram":
-                    placement = figure_placement(boxes, row, float(skyline.max()))
-                    if placement is None:
-                        save_page()
-                        new_page()
-                        continue
-                    baseline, factor = placement
-                    boxes = scale_figure(boxes, factor)
-                    low = boxes[0][3] + boxes[0][5]
-                    break
-                needed = float(np.max(skyline[active] + 7.0 - cur_top[active])) if active.any() else 15.0
-                baseline = 182.0 + row * 91.64
-                if needed > baseline + 22.0:
-                    row += 1
-                    if row > 21:
-                        save_page()
-                        new_page()
-                    continue
-                baseline = max(baseline, needed)
-                if baseline + low > H - 15 or row > 21:
-                    save_page()
-                    new_page()
-                    continue
-                if following_figure and row:
-                    # Use the same fit decision for a caption as for the figure itself.
-                    bottom = baseline + low
-                    if figure_placement(following_figure, next_grid(row, bottom), max(bottom, float(skyline.max()))) is None:
-                        save_page()
-                        new_page()
-                        continue
-                break
-
-            max_y = baseline + low
+        def draw_row(boxes, row, baseline):
             for kind, obj, ix, iy, gw, gh, sx_g, sy_g, extra in boxes:
                 assert 4 < ix and ix + gw < W - 4 and 5 < baseline + iy and baseline + iy + gh < H - 4, (
                     kind, getattr(obj, "char", obj), ix, baseline + iy, gw, gh
@@ -1160,28 +1179,75 @@ class DocumentRendererV2:
                             xs = st[:, 0] * sx_g + cx
                             ys = st[:, 1] * sy_g + cy
                             draw_centerline_stroke(draw, list(zip(xs, ys)), pen)
-                x0 = max(0, int(math.floor(ix)))
-                x1 = min(W, int(math.ceil(ix + gw)))
-                if x1 > x0:
-                    skyline[x0:x1] = np.maximum(skyline[x0:x1], baseline + iy + gh)
-
             row_logs.append({"page": len(pages) + 1, "row_idx": row, "baseline_y": round(baseline, 1)})
-            row = next_grid(row, max_y)
+
+        def place(units):
+            nonlocal row, skyline
+            rows = [boxes for unit in units for boxes in unit]
+            result = plan_rows(rows, row, skyline)
+            if result is None and row < 20 and rows[-1][0][0] == "diagram":
+                # Prefer a tighter group over leaving more than two rules empty.
+                # Keep the sampled handwriting and the pen width across retries.
+                for percent in range(100, 59, -5):
+                    result = plan_rows(rows, row, skyline, compact_scale=percent / 100)
+                    if result is not None:
+                        break
+                if result is None and len(units) > 1:
+                    for unit in units:
+                        place([unit])
+                    return
+            if result is None and row:
+                result = plan_rows(rows, 0, np.full(W, 15.0))
+                if result is not None:
+                    save_page()
+                    new_page()
+            if result is None:
+                # An oversized set can split between figures, keeping captions.
+                if len(units) > 1:
+                    for unit in units:
+                        place([unit])
+                elif len(rows) > 1:
+                    for boxes in rows:
+                        place([[boxes]])
+                else:
+                    raise ValueError("单行内容超出页面可用高度")
+                return
+            plan, row, skyline = result
+            for args in plan:
+                draw_row(*args)
 
         new_page()
-        pending_figure = None
+        pending = []
+        figures = []
+        group_key = None
         for index, line in enumerate(parsed_lines):
             if not line:
                 continue
+            after = parsed_lines[index+1] if index+1 < len(parsed_lines) else None
             if isinstance(line[0], dict) and "diagram" in line[0]:
-                flush(pending_figure or self.layout_figure(line[0]))
-                pending_figure = None
+                figures.append(pending + [self.layout_figure(line[0])])
+                pending = []
                 continue
+            caption = after and isinstance(after[0], dict) and "diagram" in after[0]
             first_str = line[0] if isinstance(line[0], str) else ""
+            title = first_str.strip()
+            match = re.match(r"^图\s*(\d+(?:[-.]\d+)*)?", title) if caption else None
+            key = (match.group(1) or "图") if match else None
+            if figures and (not key or key != group_key):
+                place(figures)
+                figures = []
+            group_key = key
             m_q = re.match(r"^\d+-(\d+)", first_str)
             if m_q:
                 q_numbers.append(int(m_q.group(1)))
             x = self.rng.uniform(42.0, 56.0) if m_q else self.rng.uniform(116.0, 134.0)
+            rows = []
+            can_join_tail = False
+
+            def finish_row():
+                if boxes:
+                    rows.append(boxes)
+
             boxes = []
             last_text_ch = ""
 
@@ -1193,7 +1259,8 @@ class DocumentRendererV2:
                         width, items = self.layout_text_block(ch)
                         wrap = x + width > W - 64
                         if wrap and not (items and ch in "。,:;），、；" and x + width < W - 25):
-                            flush(boxes)
+                            finish_row()
+                            can_join_tail = True
                             boxes = []
                             x = self.rng.uniform(116.0, 134.0)
                         for kind, obj, u, v, gw, gh, sx_g, sy_g, extra in items:
@@ -1201,8 +1268,9 @@ class DocumentRendererV2:
                         last_text_ch = ch
                         x += width
                 elif "icon" in span:
+                    can_join_tail = False
                     if x + 48 > W - 64:
-                        flush(boxes)
+                        finish_row()
                         boxes = []
                         x = self.rng.uniform(116.0, 134.0)
                     boxes.append(("icon",span,x+4,-38,40,40,1,1,(0,0)))
@@ -1223,25 +1291,46 @@ class DocumentRendererV2:
                                 width *= ratio
                         wrap = x + width > W - 64 or i > 0
                         if wrap and boxes and boxes[-1][0] == "glyph" and boxes[-1][1].char == "(":
+                            can_join_tail = len(blocks) == 1
                             paren_item = boxes.pop()
-                            flush(boxes)
+                            finish_row()
                             boxes = []
                             x = self.rng.uniform(116.0, 134.0)
                             k, o, _, v, gw, gh, sx_g, sy_g, ex = paren_item
                             boxes.append((k, o, x + 1.0, v, gw, gh, sx_g, sy_g, ex))
                             x += gw + 4.0
                         elif wrap and boxes:
-                            flush(boxes)
+                            # A short inline formula and final punctuation may
+                            # fit together. Preserve internal formula breaks.
+                            can_join_tail = len(blocks) == 1
+                            finish_row()
                             boxes = []
                             x = self.rng.uniform(116.0, 134.0)
                         for kind, obj, u, v, gw, gh, sx_g, sy_g, extra in items:
                             boxes.append((kind, obj, x + u, v, gw, gh, sx_g, sy_g, extra))
                         last_text_ch = ""
                         x += width
-            after = parsed_lines[index+1] if index+1 < len(parsed_lines) else None
-            if after and isinstance(after[0], dict) and "diagram" in after[0]:
-                pending_figure = self.layout_figure(after[0])
-            flush(boxes, pending_figure)
+            finish_row()
+            if can_join_tail and boxes:
+                fit_short_tail(rows)
+            rows = [drift(boxes) for boxes in rows]
+            # Only the last line of ordinary prose is tied to a following
+            # drawing. A real caption stays together even when it wraps.
+            if caption and not match and len(rows) > 1:
+                for boxes in rows[:-1]:
+                    place([pending + [boxes]])
+                    pending = []
+                rows = rows[-1:]
+            if caption or (len(line) == 1 and re.fullmatch(r"\d+-\d+", title)):
+                pending.extend(rows)
+                continue
+            for boxes in rows:
+                place([pending + [boxes]])
+                pending = []
+        if figures:
+            place(figures)
+        if pending:
+            place([pending])
         save_page()
 
         # Export multi-page image PDF via Pillow (zero PyMuPDF dependency; 264 DPI matches 455pt page width)
@@ -1296,6 +1385,7 @@ def parse_args():
     parser.add_argument("--profile", help="Path to model profile JSON in models/profiles/")
     parser.add_argument("--pen", type=float, help="Base centerline stroke width in px")
     parser.add_argument("--han-gap", type=float, dest="han_gap", help="Chinese character advance gap in px")
+    parser.add_argument("--plot-style", choices=PLOT_STYLES, default="natural")
     parser.add_argument("--jitter", type=float, help="Handwriting organic perturbation scale (0.0-1.5)")
     parser.add_argument("--dot-period", type=int, choices=(0, 1), dest="dot_period",
                         help="1 to render Chinese period as dot '.', 0 for hollow circle")
@@ -1387,6 +1477,7 @@ def main():
         paper=paper,
         ink_rgb=ink_rgb,
         ink_alpha=ink_alpha,
+        plot_style=args.plot_style,
         on_page_saved=lambda idx, p: emit({"event": "page", "index": idx, "path": str(p)}),
     )
     pages, row_logs, q_numbers = renderer.compose(parsed_lines, out_dir, pdf_name, paper_ruled_path=paper_ruled_path)
@@ -1422,6 +1513,7 @@ def main():
             "pen_px": pen_px,
             "han_gap": han_gap,
             "jitter": jitter,
+            "plot_style": args.plot_style,
             "dot_period": dot_period,
             "paper": paper,
             "ink_color": ink_hex,

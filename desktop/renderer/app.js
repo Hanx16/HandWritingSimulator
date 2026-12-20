@@ -507,6 +507,7 @@ $('btnRender').addEventListener('click', async () => {
       penPx: Number($('penSlider').value),
       hanGap: Number($('gapSlider').value),
       jitter: Number($('jitterSlider').value),
+      plotStyle: $('plotStyle').value,
       dotPeriod: $('dotPeriodChk').checked,
       paper: $('paperSelect').value,
       inkColor: inkState.hex,

@@ -417,12 +417,89 @@ def _pen_end(line, reach, sideways, anchor=0):
     line[-1] = x+dx*reach-dy*sideways, y+dy*reach+dx*sideways
 
 
-def sketch(figure, rng, jitter):
+PLOT_STYLES = {"precise": 0, "classic": 0, "neat": 0.48, "natural": 1, "rough": 1.5}
+
+
+def pen_dot(points, rng, strength):
+    """Wind an uneven loop inwards, finishing on the actual sample."""
+    cx, cy = ((min(axis)+max(axis))/2 for axis in zip(*points))
+    radius = 0.80*max(math.hypot(x-cx, y-cy) for x,y in points)
+    turns = rng.uniform(2.05, 2.65)
+    tilt = rng.uniform(0, math.tau)
+    c, s = math.cos(tilt), math.sin(tilt)
+    squash = 1 - strength*rng.uniform(0.10, 0.24)
+    phase = rng.uniform(0, math.tau)
+    steps = round(20*turns)
+    stroke = []
+    for i in range(steps+1):
+        t = i/steps
+        a = math.tau*turns*t
+        # Overlap the first loop, then pull each turn a little off centre.
+        r = radius*(1.01 - 0.78*t)*(1 + 0.10*strength*math.sin(2.6*a + phase))
+        u = r*math.cos(a) + radius*strength*0.14*math.sin(0.62*a + phase)
+        v = r*squash*math.sin(a) + radius*strength*0.13*math.cos(0.8*a)
+        stroke.append((cx+c*u-s*v, cy+s*u+c*v))
+    stroke.append((cx, cy))
+    return stroke
+
+
+def freehand_plot(paths, rng, strength):
+    """Place data relative to the axes before applying the shared paper warp."""
+    axes = [p["points"] for p in paths if p.get("role") == "axis"]
+    horizontal = next((a for a,b in axes if a[1] == b[1]), None)
+    if not horizontal:
+        return paths
+    oy = horizontal[1]
+    ox = next((a[0] for a,b in axes if a[0] == b[0]), 0)
+    phases = [rng.uniform(0, math.tau) for _ in range(6)]
+
+    def estimate(x, y):
+        # Smooth drift in spacing, shared by adjoining pieces and their dots.
+        # The horizontal map stays increasing even at maximum strength.
+        u, v = x - ox, y - oy
+        dx = (5.4*math.sin(u/48 + phases[0]) + 3.1*math.sin(u/19 + phases[1])
+              + 0.65*math.sin(u/8 + phases[2])) * math.tanh(u/42)
+        # Vary peak height and curvature without changing the sign of a value.
+        dy = (0.050*math.sin(u/37 + phases[3]) + 0.026*math.sin(u/16 + phases[4])
+              + 0.008*math.sin(u/7 + phases[5])) * min(155, max(-155, v))
+        return x + strength*dx, y + strength*dy
+
+    def sample(x, y):
+        # A discrete sample starts at its own tick. Limit tilt on short stems.
+        a, b = estimate(x, y)
+        return x + (a-x)*min(0.4, abs(y-oy)/260), b
+
+    result = []
+    for path in paths:
+        role, pts = path.get("role"), path["points"]
+        if role == "stem":
+            pts = [pts[0], sample(*pts[1])]
+        elif role == "trace":
+            pts = [estimate(x,y) for x,y in pts]
+        elif role in ("open", "closed", "dot"):
+            # Translate rings by their centres rather than stretching the hole.
+            cx, cy = ((min(axis)+max(axis))/2 for axis in zip(*pts))
+            x, y = sample(cx, cy) if role == "dot" else estimate(cx, cy)
+            r = (0.92 if role == 'open' else 1) * (1 + strength*rng.uniform(-0.075, 0.075))
+            pts = [(x+(a-cx)*r, y+(b-cy)*r) for a,b in pts]
+        elif role == "tick":
+            (x,y), (a,b) = pts
+            length = 1 + strength*rng.uniform(-0.24, 0.24)
+            lean = strength*rng.uniform(-1.8, 1.8)
+            pts = [(x,y), (x+lean,y+(b-y)*length)] if x == a else [(a+(x-a)*length,b+lean),(a,b)]
+        result.append(dict(path, points=pts))
+    return result
+
+
+def sketch(figure, rng, jitter, plot_style='classic'):
     """Warp shared coordinates together, then vary pen pressure and the bow of each line."""
     is_plot = figure["diagram"] == "plot"
     is_svg = figure["diagram"] == "svg"
     is_circuit = figure["diagram"] == "circuit"
+    strength = PLOT_STYLES[plot_style] if is_plot else 0
     amount = min(1.5, jitter)
+    if is_plot and plot_style == "precise":
+        amount = 0
     if (is_svg or figure["diagram"]=="block") and amount and any("rect" in path for path in figure["paths"]):
         figure = fit_blocks(figure, rng, amount)
     if amount and "branches" in figure:
@@ -446,8 +523,23 @@ def sketch(figure, rng, jitter):
     # Isolate the small finishing strokes from branch placement and the text seed.
     detail = random.Random(phase[0])
     short_leads = set()
-    for path in figure.get("sequence",figure["paths"]):
+    dots = random.Random(phase[1]) if strength else None
+    source = figure.get("sequence",figure["paths"])
+    if strength:
+        source = freehand_plot(source, detail, strength)
+    for path in source:
         role = path.get("role")
+        if dots is not None and role in ("dot", "closed"):
+            path = dict(path, points=pen_dot(path["points"], dots, strength), fill=False)
+        elif dots is not None and role == "open":
+            # Slightly oval, but keep a closed contour for clearing the centre.
+            pts = path["points"]
+            ys = [y for x,y in pts]
+            cy = (min(ys)+max(ys))/2
+            lean = dots.uniform(-0.16, 0.16)*strength
+            ratio = 1 + dots.uniform(-0.12, 0.12)*strength
+            ring = [(x+lean*(y-cy), cy+(y-cy)*ratio) for x,y in pts]
+            path = dict(path, points=ring)
         for lift,pts in enumerate(symbol(path, rng, amount)):
             line = []
             for a,b in zip(pts,pts[1:]):
@@ -502,9 +594,22 @@ def sketch(figure, rng, jitter):
                     # A separate pen lift for each ground bar.
                     shift = detail.uniform(-3.5,3.5)*amount
                     line = [(px+shift,py) for px,py in line]
+            # A short second pass at a pen lift. Keep the same endpoints and
+            # path count so markers are still painted last.
+            if role == "trace" and strength and len(line) > 50 and detail.random() < 0.38*strength:
+                mid = detail.randrange(12, len(line)-12)
+                start = mid
+                while start and math.dist(line[start], line[mid]) < 12 and mid-start < 32:
+                    start -= 1
+                if start < mid-1:
+                    # Retrace the same geometry with a new pressure phase,
+                    # including when the selected section lies on zero.
+                    line[mid+1:mid+1] = line[start:mid][::-1] + line[start+1:mid+1]
             weight = 1
             if is_plot:
                 weight = 1.13 if role in ("trace","stem","impulse") else 0.84
+                if strength and role in ("dot", "closed"):
+                    weight = 0.65
             paths.append({"points":line, "order":path.get("order",0), "fill":path.get("fill",False),
                           "pressure":weight*(1+amount*rng.uniform(-0.12,0.12)),
                           "phase":rng.uniform(0, 2*math.pi)})

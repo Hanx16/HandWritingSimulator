@@ -6,6 +6,8 @@ from pathlib import Path
 import random
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
@@ -22,6 +24,54 @@ class FigureLayoutTest(unittest.TestCase):
             "labels":[{"x":100, "y":200, "anchor":"middle", "size":size,
                        "run":([("proc","rect",0,0,30,30,1,1,None)],30)}]}
         return DocumentRendererV2(None, jitter=0).layout_figure(figure)
+
+    def pages(self, lines):
+        from render_v2 import CenterlineGlyph
+
+        class Engine:
+            def get_glyph(self, char):
+                return CenterlineGlyph(char, "test", [], 25, 30)
+
+        renderer = DocumentRendererV2(Engine(), jitter=0, paper="blank")
+        with TemporaryDirectory() as folder, patch("render_v2.AA", 1):
+            _, rows, _ = renderer.compose(lines, Path(folder), "sample")
+        return [r["page"] for r in rows]
+
+    def test_group_and_heading_breaks(self):
+        plot = [{"diagram": "plot", "width": 640, "labels": [],
+                 "paths": [{"points": [(0, 0), (640, 320)]}]}]
+        pair = [["图 3-1(a)"], plot, ["图 3-1(b)"], plot]
+        # Prefer compact drawings to a seven-line gap. Split only as needed.
+        self.assertEqual(self.pages([["甲"]]*15 + pair), [1]*19)
+        self.assertEqual(self.pages([["甲"]]*17 + pair), [1]*19 + [2]*2)
+        self.assertEqual(self.pages([["甲"]]*20 + pair), [1]*20 + [2]*4)
+        self.assertEqual(self.pages([["甲"]]*19 + pair[:2]), [1]*21)
+        self.assertEqual(self.pages([["甲"]]*21 + [["3-1"], ["乙"]]), [1]*21 + [2]*2)
+        # An oversized group can split, but never between caption and plot.
+        pages = self.pages(pair*5)
+        self.assertGreater(pages[-1], 1)
+        self.assertEqual(pages[::2], pages[1::2])
+
+    def test_short_tail(self):
+        from render_v2 import fit_short_tail
+        def box(x, width):
+            return ("glyph", None, x, -30, width, 30, 1, 1, None)
+        rows = [[box(120, 1480)], [box(120, 40)]]
+        fit_short_tail(rows)
+        self.assertEqual(len(rows), 1)
+        self.assertLessEqual(rows[0][-1][2] + rows[0][-1][4], 1628.01)
+        rows = [[box(120, 1480)], [box(120, 180)]]
+        fit_short_tail(rows)
+        self.assertEqual(len(rows), 2)
+
+    def test_svg_minus_uses_font_size(self):
+        label = {"x": 50, "y": 40, "anchor": "start", "baseline": True, "size": 36,
+                 "run": ([("glyph", None, 0, -18, 18, 2, 1, 1, None)], 22)}
+        figure = {"diagram": "svg", "width": 100, "labels": [label],
+                  "paths": [{"points": [(0, 0), (100, 100)]}]}
+        frame, minus = DocumentRendererV2(None, jitter=0).layout_figure(figure)
+        self.assertAlmostEqual(frame[5], 100)
+        self.assertAlmostEqual(minus[4], 18)
 
     def test_compact_defaults_and_manual_width(self):
         for kind, expected in [("plot",640), ("svg",600), ("circuit",672)]:
@@ -58,7 +108,7 @@ class SketchTest(unittest.TestCase):
         fig.update(diagram="plot",labels=[])
         for scale,jitter in [(1,0),(1,1.5),(0.6,1),(0.25,0)]:
             renderer = DocumentRendererV2(None,jitter=jitter)
-            drawn = sketch(fig,renderer.sketch_rng,jitter)
+            drawn = sketch(fig,renderer.sketch_rng,jitter,"rough")
             ink = Image.new("L",(700*AA,400*AA))
             renderer.draw_figure(ImageDraw.Draw(ink),"diagram",drawn,50,80,scale,(0,0))
             def pixel(point):
@@ -68,7 +118,59 @@ class SketchTest(unittest.TestCase):
             self.assertEqual(pixel(trace["points"][0]),0)
             self.assertEqual(pixel(ring["points"][0]),255)
             self.assertEqual(pixel(trace["points"][-1]),255)
-            self.assertTrue(dot["fill"])
+            self.assertFalse(dot["fill"])
+            self.assertEqual(dot["points"][-1], trace["points"][-1])
+
+    def test_small_ink_dots(self):
+        pts = [(6*math.cos(i*math.pi/8), 6*math.sin(i*math.pi/8)) for i in range(16)]
+        figure = {"diagram":"plot", "labels":[], "paths":[
+            {"role":"dot", "fill":True, "points":pts}]}
+        def marker(style, seed=8):
+            return sketch(figure,random.Random(seed),0,style)["paths"][0]
+        for style in ("precise", "classic"):
+            self.assertTrue(marker(style)["fill"])
+        for style in ("neat", "natural", "rough"):
+            dot = marker(style)
+            self.assertEqual(dot, marker(style))
+            self.assertNotEqual(dot, marker(style, 9))
+            self.assertFalse(dot["fill"])
+            self.assertGreater(len(dot["points"]), 32)
+            self.assertAlmostEqual(math.hypot(*dot["points"][-1]), 0)
+            self.assertLess(dot["pressure"], marker("classic")["pressure"])
+            radii = [math.hypot(x,y) for x,y in dot["points"]]
+            self.assertLess(sum(radii)/len(radii), 4)
+
+
+    def test_freehand_samples(self):
+        from sketch import freehand_plot
+        paths = [
+            {"role":"axis", "points":[(-20,120),(560,120)]},
+            {"role":"axis", "points":[(0,260),(0,-20)]},
+            {"role":"trace", "points":[(0,120),(65,20),(135,120)]},
+            {"role":"trace", "points":[(135,120),(200,220),(270,120)]},
+            {"role":"trace", "points":[(x,120) for x in range(540)]},
+            {"role":"stem", "points":[(135,120),(135,20)]},
+            {"role":"dot", "points":[(129,20),(141,20),(135,14),(135,26)]},
+        ]
+        fig = {"diagram":"plot","labels":[],"paths":paths}
+        def render(style, seed=42):
+            return sketch(fig, random.Random(seed), 1, style)["paths"]
+        self.assertEqual(render("natural"), render("natural"))
+        self.assertNotEqual(render("natural"), render("classic"))
+        self.assertNotEqual(render("natural"), render("natural", 3))
+        self.assertEqual(render("precise"), sketch(fig, random.Random(42), 0)["paths"])
+        for seed in range(12):
+            _, _, a, b, flat, stem, dot = [p["points"] for p in
+                freehand_plot(paths, random.Random(seed), 1.5)]
+            self.assertEqual(a[0], (0,120))
+            self.assertEqual(a[-1], b[0])
+            self.assertLess(a[1][1], 120)
+            self.assertGreater(b[1][1], 120)
+            self.assertTrue(all(y == 120 for x,y in flat))
+            self.assertTrue(all(x < u for (x,_),(u,_) in zip(flat,flat[1:])))
+            self.assertEqual(stem[0], (135,120))
+            for axis, target in zip(zip(*dot), stem[1]):
+                self.assertAlmostEqual((min(axis)+max(axis))/2, target)
 
     def test_plot_alignment(self):
         fig = {"diagram":"plot","labels":[],"paths":[

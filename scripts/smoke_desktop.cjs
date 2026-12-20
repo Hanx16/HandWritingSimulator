@@ -37,11 +37,13 @@ async function smoke() {
     await win.evaluate(()=>window.hwApi.onRenderEvent(evt=>{
       if (evt.event==='done') window.smokeCoverage=evt.coverage;
     }));
+    assert.equal(await win.inputValue('#plotStyle'), 'natural');
     await win.click('#btnRender');
     await win.waitForFunction(() => !document.querySelector('#btnRender').disabled, null, {timeout:45000});
     assert(await win.isEnabled('#btnExportPdf'), await win.textContent('#renderStatus'));
     await win.waitForFunction(() => document.querySelector('#previewImg').naturalWidth > 0);
     const coverage = await win.evaluate(()=>window.smokeCoverage);
+    assert.equal(coverage.config.plot_style, 'natural');
     assert.equal(coverage.diagrams,7);
     assert.equal(coverage.procedural_counts.block,1);
     assert.equal(coverage.procedural_counts.plot,4);
