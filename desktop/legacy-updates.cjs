@@ -1,5 +1,5 @@
 'use strict';
-// Treat app.asar as an ordinary file when installing another copy of the app.
+// Frozen v1 updater fixture for scripts/test_updates.cjs. Not part of the Tauri application.
 const fs = process.versions.electron ? require('original-fs') : require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');

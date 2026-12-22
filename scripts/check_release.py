@@ -38,6 +38,11 @@ def check(archive):
         raise ValueError('Unexpected archive name')
     with zipfile.ZipFile(archive) as z:
         check_prior(z)
+        if z.testzip() or any(name in z.namelist() for name in ('chrome_100_percent.pak','icudtl.dat','node.exe','libEGL.dll')):
+            raise ValueError('Corrupt archive or obsolete runtime')
+        for file in ('train_pipeline.py','split_a_cvae.py','split_b_unseen.py'):
+            if z.read('resources/training/'+file) != (root/'experiments'/file).read_bytes():
+                raise ValueError(file)
         for name in ['HandWritingSimulator.exe','resources/UpdateWorker.exe','resources/app.asar','resources/engine/render_v2/render_v2.exe',
                      'resources/experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT']:
             if not z.getinfo(name).file_size:
@@ -61,4 +66,11 @@ def check(archive):
         print(hashlib.file_digest(f,'sha256').hexdigest()+'  '+archive.name)
 
 if __name__ == '__main__':
-    check(Path(sys.argv[1]))
+    archive = Path(sys.argv[1])
+    if sys.argv[2:3] == ['--pack']:
+        folder = Path(sys.argv[3])
+        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for file in folder.rglob('*'):
+                if file.is_file():
+                    z.write(file, file.relative_to(folder).as_posix())
+    check(archive)

@@ -41,7 +41,6 @@ html, body {
   align-items: stretch;
   flex: none;
   user-select: none;
-  -webkit-app-region: drag;
   background: var(--bg);
   border-bottom: 1px solid #e2e8f0;
 }
@@ -68,7 +67,6 @@ html, body {
 .win-controls {
   display: flex;
   align-items: stretch;
-  -webkit-app-region: no-drag;
 }
 .win-btn {
   width: 44px;

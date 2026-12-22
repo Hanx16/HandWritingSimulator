@@ -157,7 +157,7 @@ function switchTab(tabName) {
 let portable = false;
 window.hwApi.about().then(info=>{
   portable = info.packaged && info.arch==='x64';
-  $('brandVersion').textContent = 'v'+info.version+' · 统一中心线';
+  $('brandVersion').textContent = 'v'+info.version;
   $('aboutVersion').textContent = 'v'+info.version+'  ·  Windows '+info.arch+'  ·  '+
     (info.packaged?'便携版':'源码版')+'  ·  MIT 许可';
   $('autoUpdateOption').hidden = !portable;
@@ -231,7 +231,7 @@ document.querySelectorAll('.nav-item').forEach(btn => {
 });
 
 function toFileUrl(absPath) {
-  return 'file:///' + absPath.replace(/\\/g, '/').replace(/^\/+/, '') + '?t=' + Date.now();
+  return window.__TAURI__.core.convertFileSrc(absPath);
 }
 
 function setRenderStatus(msg, cls = '') {
@@ -392,6 +392,7 @@ $('btnLoadSample').addEventListener('click', () => {
   currentSourcePath = null;
   currentSourceName = 'sample_demo.md';
   $('mdFileLabel').textContent = '已载入示例（公式、电路、框图、波形与 SVG）';
+  $('mdEditor').scrollTop = 0;
   $('mdEditor').value = [
     SAMPLE_MD, '1-3 :icon[lightbulb] 一阶低通滤波器', circuitSample,
     ':icon[check] 传递函数 $H(s)=\\dfrac{1}{1+sR_1C_1}$。', '阶跃响应',
@@ -421,23 +422,17 @@ $('btnPickMd').addEventListener('click', async () => {
 
 // Drag & drop Markdown files
 const dropZone = $('dropZone');
-dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
-dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-dropZone.addEventListener('drop', async e => {
-  e.preventDefault();
-  dropZone.classList.remove('dragover');
-  const file = e.dataTransfer?.files?.[0];
-  if (!file) return;
-  if (/\.svg$/i.test(file.name)) {
-    if (file.size > 1048576) return setRenderStatus('SVG 文件需小于 1 MiB','err');
-    insertSvg(await file.text());
-    return;
-  }
-  const text = await file.text();
-  currentSourcePath = window.hwApi.filePath(file) || null;
-  currentSourceName = file.name || 'dropped.md';
-  $('mdFileLabel').textContent = `已拖入：${currentSourceName}`;
-  $('mdEditor').value = text;
+window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async ({payload}) => {
+  dropZone.classList.toggle('dragover', ['enter','over'].includes(payload.type));
+  if (payload.type !== 'drop' || !payload.paths.length) return;
+  try {
+    const file = await window.hwApi.readMarkdown(payload.paths[0]);
+    if (/\.svg$/i.test(file.name)) return insertSvg(file.content);
+    currentSourcePath = file.filePath;
+    currentSourceName = file.name;
+    $('mdFileLabel').textContent = '已拖入：' + file.name;
+    $('mdEditor').value = file.content;
+  } catch (err) { setRenderStatus(err.message, 'err'); }
 });
 
 function setExportEnabled(enabled) {
@@ -1016,6 +1011,10 @@ window.hwApi.onTrainEvent(async evt => {
     }
     await initProfiles();
     setTrainStatus(`模型「${evt.profile?.name || ''}」训练完成并已自动注册至生成页！`, 'ok');
+    if (evt.exitWarning) {
+      setTrainStatus(evt.exitWarning);
+      appendTrainLogLine('[警告] ' + evt.exitWarning);
+    }
     $('sidebarStatus').textContent = `训练完成 (${evt.elapsed_s}s)`;
     appendTrainLogLine(`[完成] 模型已导出并注册：${evt.profile_path}`);
   } else if (evt.event === 'cancelled') {
@@ -1037,5 +1036,3 @@ window.hwApi.onTrainEvent(async evt => {
 // Boot
 syncInkUi(true);
 initProfiles();
-refreshCaptureInfo();
-refreshTrainEnv();

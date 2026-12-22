@@ -11,7 +11,7 @@ jobs:
   portable:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,24 +29,26 @@ jobs:
           }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "archive=release/out/HandWritingSimulator-$ver-win.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "archive=release/tauri/HandWritingSimulator-$ver-win.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: rustup default stable-x86_64-pc-windows-msvc
       - run: npm ci --prefix renderer
       - run: npm ci --prefix desktop
       - run: python -m pip install -r requirements.txt pyinstaller
-      - run: node scripts/test_updates.cjs
       - run: node scripts/test_diagrams.cjs
       - run: python scripts/test_sketch.py
       - run: python scripts/test_render_worker.py
       - run: python scripts/fetch_prior.py
       - name: Freeze renderer
         run: python -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
-      - run: npm run build:release --prefix desktop -- --publish never
+      - run: npm run build:release --prefix desktop
+      - run: cargo test --release --locked --manifest-path desktop/src-tauri/Cargo.toml
+      - run: node scripts/test_updates.cjs ${{ steps.meta.outputs.archive }}
       - name: Check archive before publishing
         run: python scripts/check_release.py ${{ steps.meta.outputs.archive }}
       - name: Publish only the checked archive
@@ -58,14 +60,12 @@ jobs:
         shell: pwsh
         run: |
           $notes = @"
-          Windows x64 便携版。已有 v1.1 或 v1.2 系列的用户可打开「关于与更新」，检查更新并按提示重启。程序会保留 userdata，升级前建议备份。
+          Windows x64 便携版。完整解压到可写目录，双击 HandWritingSimulator.exe。请确保系统已安装 WebView2 运行时。测试版请单独解压，升级前备份 userdata。
 
-          首次使用请下载 HandWritingSimulator-$($env:VERSION)-win.zip，完整解压到可写目录，双击 HandWritingSimulator.exe。v1.0 用户请手动升级。
-
-          • 改进分页。连续同编号插图尽量同页，空间不足时先收紧间距和缩小插图，减少大块留白。题号尽量跟随正文，减少行末孤字。
-          • 新增五种作图风格，默认「自然手绘」。波峰、过零位置、折线顶点和刻度有轻微变化，实心点用小圈涂成。核对坐标时可选「精确作图」。
-          • 修复 SVG 中单独的负号等细小标注被过度放大的问题。
+          • 使用 Tauri 2 和 Rust，界面和公式排版使用系统 WebView2。
+          • 桌面端复用渲染进程和模型推理结果，保留 Python 训练流程。
 
           使用系统字体，不附带个人笔迹或训练模型。含 MakeMeAHanzi 公开笔顺数据与许可。程序未做 Windows 代码签名。
           "@
-          gh release create $env:TAG $env:ARCHIVE --verify-tag --title "HandWritingSimulator $($env:TAG)" --notes $notes --latest
+          $channel = if ($env:VERSION.Contains("-")) { "--prerelease" } else { "--latest" }
+          gh release create $env:TAG $env:ARCHIVE --verify-tag --title "HandWritingSimulator $($env:TAG)" --notes $notes $channel

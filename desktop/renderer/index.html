@@ -8,12 +8,12 @@
 </head>
 <body>
   <div class="window-frame">
-    <header class="titlebar" id="titlebar">
-      <div class="titlebar-left">
-        <img class="tb-icon" src="../icon.png" alt="">
-        <span class="tb-name">HandWritingSimulator</span>
+    <header data-tauri-drag-region class="titlebar" id="titlebar">
+      <div data-tauri-drag-region class="titlebar-left">
+        <img data-tauri-drag-region class="tb-icon" src="./icon.png" alt="">
+        <span data-tauri-drag-region class="tb-name">HandWritingSimulator</span>
       </div>
-      <div class="titlebar-drag"></div>
+      <div data-tauri-drag-region class="titlebar-drag"></div>
       <div class="win-controls">
         <button class="win-btn" id="btnWinMin" aria-label="最小化" title="最小化">
           <svg viewBox="0 0 12 12" width="11" height="11"><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
@@ -34,7 +34,7 @@
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark brand-mark-img">
-          <img src="../icon.png" alt="HandWritingSimulator">
+          <img src="./icon.png" alt="HandWritingSimulator">
         </div>
         <div>
           <div class="brand-title">手写工作台</div>
@@ -552,7 +552,7 @@
       <section class="page" id="page-about">
         <div class="page-head"><h1>关于与更新</h1></div>
         <div class="card about-brand">
-          <img src="../icon.png" alt="" width="64" height="64">
+          <img src="./icon.png" alt="" width="64" height="64">
           <div>
             <h2>HandWritingSimulator</h2>
             <p id="aboutVersion"></p>
@@ -593,6 +593,7 @@
     </main>
     </div>
   </div>
+  <script src="./bridge.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

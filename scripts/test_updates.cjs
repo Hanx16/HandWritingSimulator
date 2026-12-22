@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
-const {allowed,parseRelease,latest,probe,prepare,releases} = require('../desktop/updates.cjs');
+const {allowed,parseRelease,latest,probe,prepare,planUpdate,releases} = require('../desktop/legacy-updates.cjs');
 
 function zip(extra) {
   const code = [
@@ -100,6 +100,19 @@ async function test() {
       }
     }
 
+    if (process.argv[2]) {
+      // Use the actual v1 installer against the v2 ZIP without launching or modifying an installation.
+      const archive=fs.readFileSync(process.argv[2]);
+      const meta={asset:{size:archive.length,sha:createHash('sha256').update(archive).digest('hex'),url}};
+      const stage=await run(archive,meta);
+      fs.mkdirSync(path.join(dir,'resources'));
+      const inventory=['program-files.json','HandWritingSimulator.exe','resources/app.asar','chrome_100_percent.pak'];
+      for(const name of inventory)fs.writeFileSync(path.join(dir,name),'legacy');
+      fs.writeFileSync(path.join(dir,'program-files.json'),JSON.stringify(inventory));
+      const plan=planUpdate(stage);
+      assert(plan.next.includes('resources/app.asar')&&!plan.next.includes('chrome_100_percent.pak'));
+      console.log('Legacy updater accepted Tauri files and planned removal of Chromium');
+    }
     console.log('Release validation, probes, integrity, cache reuse, worker compile and isolated extraction OK');
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 }

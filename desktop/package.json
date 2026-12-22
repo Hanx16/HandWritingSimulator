@@ -1,134 +1,15 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "1.3.0",
-  "description": "Desktop workspace for personal handwriting synthesis and multi-tablet stylus capture.",
-  "main": "main.cjs",
+  "version": "2.0.0-beta.1",
   "private": true,
+  "license": "MIT",
   "scripts": {
-    "start": "electron .",
-    "build:release": "electron-builder --win zip dir --x64"
-  },
-  "dependencies": {
-    "qrcode": "^1.5.4",
-    "yauzl": "3.4.0"
+    "frontend": "node build.cjs",
+    "start": "npm run frontend && cargo run --locked --manifest-path src-tauri/Cargo.toml",
+    "build:release": "npm run frontend && cargo build --release --locked --manifest-path src-tauri/Cargo.toml && node package.cjs"
   },
   "devDependencies": {
-    "electron": "^35.0.0",
-    "electron-builder": "^26.18.0"
-  },
-  "build": {
-    "appId": "com.handwritingsimulator.desktop",
-    "productName": "HandWritingSimulator",
-    "afterPack": "./program-files.cjs",
-    "directories": {
-      "output": "../release/out"
-    },
-    "files": [
-      "main.cjs",
-      "updates.cjs",
-      "markdown.cjs",
-      "circuit.cjs",
-      "block.cjs",
-      "plot.cjs",
-      "plot-function.cjs",
-      "figures.js",
-      "preload.cjs",
-      "mathjax_worker.html",
-      "icon.ico",
-      "icon.png",
-      "renderer/**/*",
-      "node_modules/**/*",
-      "!build_engine/**/*"
-    ],
-    "extraFiles": [
-      {
-        "from": "../AI_PROMPT.md",
-        "to": "AI_PROMPT.md"
-      },
-      {
-        "from": "../docs/PLOT_PROMPT.md",
-        "to": "PLOT_PROMPT.md"
-      },
-      {
-        "from": "../docs/USER_GUIDE.md",
-        "to": "使用指南.md"
-      },
-      {
-        "from": "../LICENSE",
-        "to": "LICENSE.txt"
-      }
-    ],
-    "extraResources": [
-      {
-        "from": "build_engine/render_v2",
-        "to": "engine/render_v2"
-      },
-      {
-        "from": "../assets/paper_ruled.png",
-        "to": "assets/paper_ruled.png"
-      },
-      {
-        "from": "../models/release_profiles",
-        "to": "models/profiles"
-      },
-      {
-        "from": "../capture/server.cjs",
-        "to": "capture/server.cjs"
-      },
-      {
-        "from": "../capture/tasks.cjs",
-        "to": "capture/tasks.cjs"
-      },
-      {
-        "from": "../capture/index.html",
-        "to": "capture/index.html"
-      },
-      {
-        "from": "../capture/app.js",
-        "to": "capture/app.js"
-      },
-      {
-        "from": "../capture/style.css",
-        "to": "capture/style.css"
-      },
-      {
-        "from": "../renderer/node_modules/mathjax/es5/tex-svg-full.js",
-        "to": "mathjax/tex-svg-full.js"
-      },
-      {
-        "from": "../experiments/train_pipeline.py",
-        "to": "training/train_pipeline.py"
-      },
-      {
-        "from": "../experiments/split_a_cvae.py",
-        "to": "training/split_a_cvae.py"
-      },
-      {
-        "from": "../experiments/split_b_unseen.py",
-        "to": "training/split_b_unseen.py"
-      },
-      {
-        "from": "icon.ico",
-        "to": "icon.ico"
-      },
-      {
-        "from": "../experiments/priors/makemeahanzi",
-        "to": "experiments/priors/makemeahanzi",
-        "filter": [
-          "COPYING",
-          "APL/**/*"
-        ]
-      },
-      {
-        "from": "../renderer/node_modules/mathjax/LICENSE",
-        "to": "mathjax/LICENSE"
-      }
-    ],
-    "win": {
-      "icon": "icon.ico",
-      "signExecutable": false
-    }
-  },
-  "license": "MIT",
-  "author": "HandWritingSimulator contributors"
+    "esbuild": "^0.25.0",
+    "yauzl": "3.4.0"
+  }
 }

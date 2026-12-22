@@ -1,0 +1,23 @@
+{
+  "productName": "HandWritingSimulator",
+  "version": "2.0.0-beta.1",
+  "identifier": "com.handwritingsimulator.desktop",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "HandWritingSimulator",
+      "width": 1320, "height": 850, "minWidth": 1040, "minHeight": 700,
+      "decorations": false, "center": true
+    }],
+    "security": {
+      "assetProtocol": { "enable": true, "scope": [] },
+      "capabilities": [{
+        "identifier": "workspace",
+        "windows": ["main"],
+        "permissions": ["core:default","core:window:allow-start-dragging","core:window:allow-minimize","core:window:allow-toggle-maximize","core:window:allow-close"]
+      }]
+    }
+  },
+  "bundle": {"active": false, "icon": ["../icon.ico"]}
+}

@@ -1,5 +1,5 @@
 'use strict';
-// electron-builder runs this in a fresh output tree, before the first launch.
+// Generate the inventory in a fresh output tree, before the first launch.
 const fs = require('node:fs');
 const path = require('node:path');
 
