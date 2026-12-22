@@ -1,12 +1,13 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "private": true,
   "license": "MIT",
   "scripts": {
     "frontend": "node build.cjs",
-    "start": "npm run frontend && cargo run --locked --manifest-path src-tauri/Cargo.toml",
-    "build:release": "npm run frontend && cargo build --release --locked --manifest-path src-tauri/Cargo.toml && node package.cjs"
+    "build:native": "cargo build --release --locked --manifest-path ../renderer/native/Cargo.toml",
+    "start": "npm run build:native && npm run frontend && cargo run --locked --manifest-path src-tauri/Cargo.toml",
+    "build:release": "npm run build:native && npm run frontend && cargo build --release --locked --manifest-path src-tauri/Cargo.toml && node package.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

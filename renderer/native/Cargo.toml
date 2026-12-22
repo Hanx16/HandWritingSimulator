@@ -1,0 +1,12 @@
+[package]
+name = "hws_inference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[profile.release]
+strip = "symbols"

@@ -44,6 +44,7 @@ def check(archive):
             if z.read('resources/training/'+file) != (root/'experiments'/file).read_bytes():
                 raise ValueError(file)
         for name in ['HandWritingSimulator.exe','resources/UpdateWorker.exe','resources/app.asar','resources/engine/render_v2/render_v2.exe',
+                     'resources/engine/render_v2/hws_inference.dll',
                      'resources/experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT']:
             if not z.getinfo(name).file_size:
                 raise ValueError(name)

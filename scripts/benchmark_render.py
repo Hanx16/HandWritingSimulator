@@ -26,7 +26,8 @@ def run(worker, argv, start):
             raise RuntimeError(evt["message"])
         if evt["event"] == "done":
             print(f"first={first:.3f}s total={perf_counter()-start:.3f}s",
-                  evt["coverage"]["inference_cache"], flush=True)
+                  evt["coverage"]["inference_cache"], evt["coverage"].get("inference_backend", {}),
+                  "inference_seconds", evt["coverage"].get("inference_seconds"), flush=True)
             return evt
     raise RuntimeError("Renderer exited before completing the job")
 

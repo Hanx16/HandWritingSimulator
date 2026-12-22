@@ -39,6 +39,7 @@ __pycache__/
 /desktop/build_engine/
 /desktop/dist/
 /desktop/src-tauri/target/
+/renderer/native/target/
 /desktop/src-tauri/gen/
 *.spec
 .vscode/

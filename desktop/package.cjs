@@ -34,6 +34,7 @@ async function pack() {
       ['models/release_profiles/builtin_kaiti.json','resources/models/profiles/builtin_kaiti.json'],
       ['renderer/node_modules/mathjax/LICENSE','resources/mathjax/LICENSE'],
       [engine,'resources/engine/render_v2']]) copy(from,to);
+  copy('renderer/native/target/release/hws_inference.dll','resources/engine/render_v2/hws_inference.dll');
   for (const name of ['train_pipeline.py','split_a_cvae.py','split_b_unseen.py'])
     copy('experiments/'+name,'resources/training/'+name);
   for (const file of ['COPYING','APL']) {

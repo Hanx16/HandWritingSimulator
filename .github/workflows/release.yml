@@ -40,6 +40,8 @@ jobs:
       - run: npm ci --prefix renderer
       - run: npm ci --prefix desktop
       - run: python -m pip install -r requirements.txt pyinstaller
+      - run: npm run build:native --prefix desktop
+      - run: python scripts/test_native_inference.py
       - run: node scripts/test_diagrams.cjs
       - run: python scripts/test_sketch.py
       - run: python scripts/test_render_worker.py
@@ -63,7 +65,7 @@ jobs:
           Windows x64 便携版。完整解压到可写目录，双击 HandWritingSimulator.exe。请确保系统已安装 WebView2 运行时。测试版请单独解压，升级前备份 userdata。
 
           • 使用 Tauri 2 和 Rust，界面和公式排版使用系统 WebView2。
-          • 桌面端复用渲染进程和模型推理结果，保留 Python 训练流程。
+          • Split A 和 Split B 采用 Rust 原生推理，兼容已有 NPZ 权重，保留 Python 训练流程。
 
           使用系统字体，不附带个人笔迹或训练模型。含 MakeMeAHanzi 公开笔顺数据与许可。程序未做 Windows 代码签名。
           "@

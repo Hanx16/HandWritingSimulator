@@ -178,6 +178,7 @@ async function smoke() {
         return result;
       });
       assert(used.coverage?.glyph_origins.cvae_a>0,JSON.stringify(used));
+      assert.equal(used.coverage.inference_backend.split_a,'rust');
       console.log('Python training, preview, registration and personal rendering OK');
       console.log('Training process exit diagnostics:',await win.textContent('#trainLogPre').then(t=>t.split('\n').filter(l=>l.includes('退出状态'))));
     }

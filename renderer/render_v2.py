@@ -23,6 +23,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sketch import PLOT_STYLES, sketch
 from blocks import layout_blocks
+from native_models import select_decoder
 from numpy_models import (
     NumpySplitACVAE,
     NumpySplitBCVAE,
@@ -300,7 +301,7 @@ class UnifiedGlyphEngine:
             self.r1_scale = H_REF / NORM_SCALE_R1
 
         if a_npz_path and a_npz_path.is_file() and a_meta_path and a_meta_path.is_file():
-            self.model_a = NumpySplitACVAE(a_npz_path, a_meta_path)
+            self.model_a = select_decoder(NumpySplitACVAE(a_npz_path, a_meta_path))
             self.a_lbl_to_id = self.model_a.lbl_to_id
 
         for rec in r1:
@@ -348,6 +349,7 @@ class UnifiedGlyphEngine:
         self.origin_counts = Counter()
         self.unseen_chars = Counter()
         self.cache_hits = self.cache_misses = 0
+        self.inference_seconds = 0.0
 
     def _predict(self, model, char, z, *inputs):
         # References are fixed per engine and character. Always draw z first,
@@ -358,7 +360,9 @@ class UnifiedGlyphEngine:
             self.predictions.move_to_end(key)
         else:
             self.cache_misses += 1
+            started = time.perf_counter()
             self.predictions[key] = model.decode_batch(*inputs, z)
+            self.inference_seconds += time.perf_counter() - started
             if len(self.predictions) > 1024:
                 self.predictions.popitem(last=False)
         return self.predictions[key]
@@ -372,7 +376,7 @@ class UnifiedGlyphEngine:
                 continue
             obj = json.loads(line)
             medians[obj["character"]] = obj["medians"]
-        self.model_b = NumpySplitBCVAE(self.b_npz_path)
+        self.model_b = select_decoder(NumpySplitBCVAE(self.b_npz_path))
         self.mmah_cache = medians
 
     def _generate_unseen_han(self, ch: str) -> CenterlineGlyph:
@@ -1550,6 +1554,9 @@ def render(args, session):
         "profile": profile.get("id", "default"),
         "elapsed_s": round(time.time() - t0, 1),
         "inference_cache": {"hits": engine.cache_hits, "misses": engine.cache_misses},
+        "inference_seconds": round(engine.inference_seconds, 4),
+        "inference_backend": {key: getattr(model, "backend", "numpy") for key, model in
+                              (("split_a", engine.model_a), ("split_b", engine.model_b)) if model is not None},
         "config": {
             "h_ref": H_REF,
             "pen_px": pen_px,
