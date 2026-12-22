@@ -80,6 +80,12 @@ npm.cmd start --prefix desktop
 - **素材采集**　在可信局域网内用平板扫码书写，可选触控笔过滤、断点续写、撤销和回放。记录坐标、时间及设备可提供的压感、倾角。使用 SQLite 保存，可导出 JSONL。
 - **个人模型**　用自己的单字符样本训练轨迹变化模型，也可利用汉字笔顺先验尝试生成未见字。训练需要 PyTorch，推理使用 NumPy。仅导入可信来源的模型。
 
+## 2.0 开发分支 · 第一阶段
+
+本阶段沿用 Electron 界面、MathJax 排版和 Python 渲染器。桌面端按需启动 `render_v2 --worker`，每行输入一组 JSON 格式的命令行参数，输出逐行 JSON 事件。原有单次命令行用法保持可用。训练仍由独立的 Python 和 PyTorch 环境完成。
+
+桌面渲染进程使用单线程 OpenBLAS，复用最近一个档位的模型和最多 1024 批推理结果。更换档位或模型文件发生变化时重新加载。每次渲染按种子重置随机状态，命中缓存也照常抽取随机数。取消渲染、退出应用或空闲 5 分钟会释放进程及缓存。缓存仅存于内存，任务目录的 `coverage.json` 中会记录 `inference_cache` 命中和未命中次数。
+
 ## 可选笔顺数据
 
 默认的 Split A 同字训练不需要额外数据。Split B 和完整训练使用 [MakeMeAHanzi](https://github.com/skishore/makemeahanzi/tree/bddc96d41bef78427ed0e034e9f7e31d71fd1b92) 的 `graphics.txt`。如需使用，在源码运行或打包前安装 Git 并执行以下命令。
@@ -88,7 +94,7 @@ npm.cmd start --prefix desktop
 .\.venv\Scripts\python.exe scripts/fetch_prior.py
 ```
 
-脚本下载固定版本，将笔顺和对应许可文件放入 `experiments/priors/makemeahanzi/`。此目录不进入 Git。安装后打包会包含这些资源及其许可证。下方正式发布包检查要求已安装该数据。数据遵循 [Arphic Public License](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/APL/english/ARPHICPL.TXT)，详见 [上游声明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)。
+脚本下载固定版本，将笔顺和对应许可文件放入 `experiments/priors/makemeahanzi/`。此目录不进入 Git。打包时保留训练和推理使用的 `character`、`medians`，在首条记录注明修改内容和日期，同时附带上游许可。原始文件不变。发布检查会逐条核对笔顺。数据遵循 [Arphic Public License](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/APL/english/ARPHICPL.TXT)，详见 [上游声明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)。
 
 ## 验证和打包
 
@@ -100,9 +106,13 @@ node capture/smoke.cjs
 node scripts/test_diagrams.cjs
 node scripts/test_updates.cjs
 .\.venv\Scripts\python.exe scripts/test_sketch.py
+.\.venv\Scripts\python.exe scripts/test_render_worker.py
 .\.venv\Scripts\python.exe renderer/render_v2.py examples/demo.md output/demo
+.\.venv\Scripts\python.exe scripts/benchmark_render.py output/demo
 .\.venv\Scripts\python.exe renderer/render_v2.py examples/diagrams.md output/diagrams
 ```
+
+`benchmark_render.py` 复用已有任务的排版和参数，在临时目录中连续渲染两次，报告首张预览、总耗时和相对原样张的变化像素数。计时包含文件输出，跳过 MathJax 排版。冷、热两次 PNG 必须逐字节一致。可用 `--profile`、`--root` 和 `--engine` 指定原档位、资源根目录和打包版引擎。对照旧版时保留原任务目录及源文件。
 
 构建 Windows 便携版需使用 Windows 10/11 自带的 .NET Framework 4.x C# 编译器构建更新助手。建议使用独立的轻量渲染环境，避免把训练依赖带入包内。
 

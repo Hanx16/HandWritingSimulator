@@ -72,7 +72,7 @@ const UPDATE_CACHE_DIR = path.join(USER_ROOT, 'update-cache');
 
 let mainWindow = null;
 let mathjaxWin = null;
-let renderProc = null;
+let renderWorker = null;
 let captureProc = null;
 let captureMeta = null;
 let trainProc = null;
@@ -406,7 +406,7 @@ function createWindow() {
 const updates = require('./updates.cjs');
 let release = null, installing = null, updateFetch, layingOut = false;
 function checkIdle() {
-  if (captureProc || renderProc || layingOut || trainProc || envSetupProc)
+  if (captureProc || renderWorker?.busy || layingOut || trainProc || envSetupProc)
     throw Error('请先停止采集，并等待渲染、训练或环境准备完成。');
 }
 function updateHandler(action,handler) {
@@ -617,7 +617,7 @@ ipcMain.handle('md:read', async (_, filePath) => {
 });
 
 ipcMain.handle('render:start', async (_, opts) => {
-  if (renderProc) throw new Error('已有渲染任务正在运行，请先等待或取消。');
+  if (layingOut || renderWorker?.busy) throw new Error('已有渲染任务正在运行，请先等待或取消。');
   const content = String(opts.content || '');
   if (!content.trim()) throw new Error('Markdown 内容不能为空。');
 
@@ -626,8 +626,7 @@ ipcMain.handle('render:start', async (_, opts) => {
   fs.mkdirSync(JOBS_ROOT, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const baseName = (opts.sourceName || 'handwriting').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_');
-  const jobDir = path.join(JOBS_ROOT, `${baseName}_${stamp}`);
-  fs.mkdirSync(jobDir, { recursive: true });
+  const jobDir = fs.mkdtempSync(path.join(JOBS_ROOT, baseName + '_' + stamp + '-'));
 
   const inputMd = path.join(jobDir, 'input.md');
   const layoutJson = path.join(jobDir, 'layout.json');
@@ -662,65 +661,63 @@ ipcMain.handle('render:start', async (_, opts) => {
     commonArgs.push('--profile', opts.profilePath);
   }
 
-  let cmd, cli;
-  if ((IS_PACKAGED || !fs.existsSync(VENV_PY)) && fs.existsSync(ENGINE_EXE)) {
-    cmd = ENGINE_EXE;
-    cli = commonArgs;
-  } else if (fs.existsSync(VENV_PY)) {
-    cmd = VENV_PY;
-    cli = ['-u', '-X', 'utf8', RENDER_SCRIPT, ...commonArgs];
-  } else {
-    throw new Error('未找到内置渲染引擎 render_v2.exe，请检查程序完整性。');
-  }
-
-  renderProc = spawn(cmd, cli, {
-    cwd: RES_ROOT,
-    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let stdoutBuf = '';
-  let stderrBuf = '';
-
-  renderProc.stdout.on('data', chunk => {
-    stdoutBuf += chunk.toString('utf8');
-    const lines = stdoutBuf.split(/\r?\n/);
-    stdoutBuf = lines.pop() || '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const evt = JSON.parse(line);
-        send('render:event', evt);
-      } catch {
-        send('render:event', { event: 'log', message: line });
-      }
-    }
-  });
-
-  renderProc.stderr.on('data', chunk => {
-    stderrBuf += chunk.toString('utf8');
-  });
-
-  renderProc.once('close', code => {
-    const killed = !renderProc;
-    renderProc = null;
-    if (killed) {
-      send('render:event', { event: 'cancelled' });
-    } else if (code !== 0) {
-      send('render:event', { event: 'error', message: stderrBuf.trim() || `渲染进程异常退出 (code=${code})` });
-    }
-  });
-
+  const worker = renderWorker ??= startRenderWorker();
+  clearTimeout(worker.timer);
+  worker.busy = true;
+  worker.stderr = '';
+  worker.proc.stdin.write(JSON.stringify(commonArgs) + '\n');
   return { jobDir };
 });
 
-ipcMain.handle('render:cancel', async () => {
-  if (!renderProc) return false;
-  const proc = renderProc;
-  renderProc = null;
-  try { proc.kill(); } catch {}
+ipcMain.handle('render:cancel', () => {
+  if (!renderWorker?.busy) return false;
+  stopRenderWorker();
+  send('render:event', { event: 'cancelled' });
   return true;
 });
+
+function stopRenderWorker() {
+  const worker = renderWorker;
+  if (!worker) return;
+  renderWorker = null;
+  clearTimeout(worker.timer);
+  worker.proc.kill();
+}
+
+function startRenderWorker() {
+  const dev = !IS_PACKAGED && fs.existsSync(VENV_PY);
+  if (!dev && !fs.existsSync(ENGINE_EXE))
+    throw new Error('未找到内置渲染引擎 render_v2.exe，请检查程序完整性。');
+  const proc = spawn(dev ? VENV_PY : ENGINE_EXE, dev ? ['-u', '-X', 'utf8', RENDER_SCRIPT, '--worker'] : ['--worker'], {
+    cwd: RES_ROOT,
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', OPENBLAS_NUM_THREADS: '1' },
+    windowsHide: true,
+  });
+  const worker = { proc, busy: false, timer: null, stderr: '' };
+  function fail(message) {
+    if (renderWorker !== worker) return;
+    stopRenderWorker();
+    if (worker.busy) send('render:event', { event: 'error', message });
+  }
+  proc.once('error', err => fail(err.message));
+  proc.stdin.on('error', err => fail(err.message));
+  proc.stderr.setEncoding('utf8').on('data', chunk => {
+    worker.stderr = (worker.stderr + chunk).slice(-4096);
+  });
+  proc.once('close', code => fail(worker.stderr.trim() || '渲染进程异常退出 (code=' + code + ')'));
+  require('node:readline').createInterface({input:proc.stdout}).on('line', line => {
+    if (renderWorker !== worker || !worker.busy) return;
+    let evt;
+    try { evt = JSON.parse(line); }
+    catch { return send('render:event', { event: 'log', message: line }); }
+    if (evt.event === 'done' || evt.event === 'error') {
+      worker.busy = false;
+      worker.timer = setTimeout(stopRenderWorker, 5 * 60 * 1000);
+    }
+    send('render:event', evt);
+  });
+  return worker;
+}
 
 ipcMain.handle('export:file', async (_, { sourcePath, defaultName, kind }) => {
   if (!sourcePath || !fs.existsSync(sourcePath)) throw new Error('待导出的文件不存在，请先生成。');
@@ -1121,9 +1118,9 @@ if (SINGLE_INSTANCE_OK) app.whenReady().then(() => {
 });
 
 app.on('before-quit', async e => {
-  if (captureProc || renderProc || trainProc || envSetupProc || (mathjaxWin && !mathjaxWin.isDestroyed())) {
+  if (captureProc || renderWorker || trainProc || envSetupProc || (mathjaxWin && !mathjaxWin.isDestroyed())) {
     e.preventDefault();
-    if (renderProc) { try { renderProc.kill(); } catch {} renderProc = null; }
+    stopRenderWorker();
     if (trainProc) { try { trainProc.kill(); } catch {} trainProc = null; }
     if (envSetupProc) { try { envSetupProc.kill(); } catch {} envSetupProc = null; }
     if (mathjaxWin && !mathjaxWin.isDestroyed()) {

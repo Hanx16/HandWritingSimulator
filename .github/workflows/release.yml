@@ -42,6 +42,7 @@ jobs:
       - run: node scripts/test_updates.cjs
       - run: node scripts/test_diagrams.cjs
       - run: python scripts/test_sketch.py
+      - run: python scripts/test_render_worker.py
       - run: python scripts/fetch_prior.py
       - name: Freeze renderer
         run: python -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py

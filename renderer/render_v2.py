@@ -1,9 +1,10 @@
 """Render text and inline LaTeX via MathJax layout and local font or stroke profiles."""
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import ZipFile
 import argparse
+import gc
 import hashlib
 import json
 import math
@@ -249,11 +250,11 @@ class UnifiedGlyphEngine:
 
     def __init__(self, seed: int = 42, assets: dict | None = None, base_root: Path | None = None,
                  engine_mode: str = "personal", jitter: float = 1.0):
-        self.rng = random.Random(seed)
-        self.np_rng = np.random.default_rng(seed)
         self.base_root = base_root or ROOT
         self.engine_mode = engine_mode
         self.kaiti = KaitiFontProvider(jitter=jitter)
+        self.predictions = OrderedDict()
+        self.reset_job(seed, jitter)
 
         a = assets or {}
         r1_raw = a.get("round1_jsonl")
@@ -273,14 +274,10 @@ class UnifiedGlyphEngine:
         self.model_a = None
         self.a_lbl_to_id = {}
         self.cvae_a_refs = defaultdict(list)
-        self.cvae_a_bank = {}
         self.round1_pool = defaultdict(list)
         self.legacy_pool = defaultdict(list)
         self.model_b = None
         self.mmah_cache = None
-        self.last_idx = {}
-        self.origin_counts = Counter()
-        self.unseen_chars = Counter()
 
         if self.engine_mode == "kaiti":
             return
@@ -341,16 +338,42 @@ class UnifiedGlyphEngine:
                 c_alias = CHAR_ALIAS.get(rec["char"], rec["char"])
                 self.legacy_pool[c_alias].append((rec["id"], scaled, gw, gh))
 
+    def reset_job(self, seed, jitter):
+        self.rng = random.Random(seed)
+        self.np_rng = np.random.default_rng(seed)
+        self.kaiti.jitter = max(0.0, float(jitter))
+        self.kaiti._cache.clear()
+        self.cvae_a_bank = {}
+        self.last_idx = {}
+        self.origin_counts = Counter()
+        self.unseen_chars = Counter()
+        self.cache_hits = self.cache_misses = 0
+
+    def _predict(self, model, char, z, *inputs):
+        # References are fixed per engine and character. Always draw z first,
+        # including on a hit, to preserve the RNG sequence for later glyphs.
+        key = (model, char, z.tobytes())
+        if key in self.predictions:
+            self.cache_hits += 1
+            self.predictions.move_to_end(key)
+        else:
+            self.cache_misses += 1
+            self.predictions[key] = model.decode_batch(*inputs, z)
+            if len(self.predictions) > 1024:
+                self.predictions.popitem(last=False)
+        return self.predictions[key]
+
     def _ensure_split_b(self):
         if self.model_b is not None:
             return
-        self.model_b = NumpySplitBCVAE(self.b_npz_path)
-        self.mmah_cache = {}
+        medians = {}
         for line in self.mmah_path.read_text("utf8").splitlines():
             if not line.strip():
                 continue
             obj = json.loads(line)
-            self.mmah_cache[obj["character"]] = obj["medians"]
+            medians[obj["character"]] = obj["medians"]
+        self.model_b = NumpySplitBCVAE(self.b_npz_path)
+        self.mmah_cache = medians
 
     def _generate_unseen_han(self, ch: str) -> CenterlineGlyph:
         if not self.b_npz_path or not self.b_npz_path.is_file() or not self.mmah_path.exists():
@@ -367,7 +390,7 @@ class UnifiedGlyphEngine:
             strokes.append(arr)
         xy, up, prog = resample_strokes_np(strokes, MMAH_SCALE, CVAE_B_LEN)
         z = self.np_rng.normal(0.0, 0.75, size=(1, self.model_b.d_z)).astype(np.float32)
-        pred_xy, pred_up = self.model_b.decode_batch(xy[None], up[None], prog[None], z)
+        pred_xy, pred_up = self._predict(self.model_b, ch, z, xy[None], up[None], prog[None])
         sts_norm = seq_to_strokes_np(pred_xy[0], pred_up[0], up_thresh=0.5)
         all_p = np.concatenate(sts_norm, axis=0) * H_REF
         cx = (all_p[:, 0].min() + all_p[:, 0].max()) / 2.0
@@ -398,8 +421,8 @@ class UnifiedGlyphEngine:
                     r_ups.append(up)
                     c_ids.append(self.a_lbl_to_id[orig_lbl])
                 z = self.np_rng.normal(0.0, 0.90, size=(n_var, self.model_a.d_z)).astype(np.float32)
-                xy_all, up_all = self.model_a.decode_batch(
-                    np.stack(r_xys), np.stack(r_ups), np.asarray(c_ids, dtype=np.int64), z
+                xy_all, up_all = self._predict(
+                    self.model_a, c, z, np.stack(r_xys), np.stack(r_ups), np.asarray(c_ids, dtype=np.int64)
                 )
                 bank = []
                 for k_i in range(n_var):
@@ -1374,7 +1397,37 @@ def measure_stroke_width(img_path: Path) -> float:
     return measure_stroke_width_from_mask(mask.astype(np.float32))
 
 
-def parse_args():
+class RenderSession:
+    """Keep only the last profile's models, immutable references and predictions."""
+    def __init__(self):
+        self.signature = None
+        self.engine = None
+
+    def prepare(self, root, profile, seed, jitter):
+        mode = profile.get("engine_mode", "personal")
+        assets = profile.get("assets", {})
+        signature = [root, profile]
+        if mode != "kaiti":
+            for name in ("round1_jsonl", "legacy_jsonl", "split_a_npz", "split_a_meta",
+                         "split_b_npz", "mmah_graphics"):
+                filename = assets.get(name)
+                if name == "mmah_graphics" and not filename:
+                    filename = "experiments/priors/makemeahanzi/graphics.txt"
+                if filename:
+                    try:
+                        stat = (root / filename).stat()
+                        signature.append((stat.st_ino, stat.st_size, stat.st_mtime_ns))
+                    except FileNotFoundError:
+                        signature.append(None)
+        if signature != self.signature:
+            self.engine = UnifiedGlyphEngine(seed, assets, root, mode, jitter)
+            self.signature = signature
+        else:
+            self.engine.reset_job(seed, jitter)
+        return self.engine
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Unified centerline handwriting renderer (v2).")
     parser.add_argument("pos_input", nargs="?", help="Optional positional Markdown input path")
     parser.add_argument("pos_out", nargs="?", help="Optional positional output directory")
@@ -1395,16 +1448,11 @@ def parse_args():
     parser.add_argument("--seed", type=int, help="Random seed")
     parser.add_argument("--progress-jsonl", action="store_true", dest="progress_jsonl",
                         help="Emit line-delimited JSON progress events for desktop UI integration")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+def render(args, session):
     t0 = time.time()
-    args = parse_args()
     base_root = Path(args.base_root).resolve() if args.base_root else ROOT
 
     profile = {"engine_mode": "kaiti", "id": "builtin_kaiti"}
@@ -1412,7 +1460,6 @@ def main():
         profile = json.loads(Path(args.profile).read_text("utf8"))
     defaults = profile.get("defaults", {})
     assets = profile.get("assets", {})
-    engine_mode = profile.get("engine_mode", "personal")
 
     src_arg = args.opt_input or args.pos_input
     out_arg = args.opt_out or args.pos_out
@@ -1459,13 +1506,7 @@ def main():
     })
 
     emit({"event": "stage", "stage": "model", "message": "正在加载手写轨迹模型与字库..."})
-    engine = UnifiedGlyphEngine(
-        seed=42 + seed,
-        assets=assets,
-        base_root=base_root,
-        engine_mode=engine_mode,
-        jitter=jitter,
-    )
+    engine = session.prepare(base_root, profile, 42 + seed, jitter)
     paper_ruled_path = base_root / assets.get("paper_ruled", "assets/paper_ruled.png")
     renderer = DocumentRendererV2(
         engine,
@@ -1508,6 +1549,7 @@ def main():
         "sha256": src_sha,
         "profile": profile.get("id", "default"),
         "elapsed_s": round(time.time() - t0, 1),
+        "inference_cache": {"hits": engine.cache_hits, "misses": engine.cache_misses},
         "config": {
             "h_ref": H_REF,
             "pen_px": pen_px,
@@ -1550,6 +1592,34 @@ def main():
         })
     else:
         print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+def main():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    session = RenderSession()
+    if sys.argv[1:] != ["--worker"]:
+        render(parse_args(), session)
+        return
+
+    # One argument array per input line. EOF closes the worker with its parent.
+    for line in sys.stdin:
+        try:
+            argv = json.loads(line)
+            if not isinstance(argv, list) or not all(isinstance(v, str) for v in argv):
+                raise ValueError("渲染参数应为字符串数组")
+            args = parse_args(argv)
+            if not args.layout_json or not Path(args.layout_json).is_file():
+                raise ValueError("未找到排版数据")
+            args.progress_jsonl = True
+            render(args, session)
+        except (Exception, SystemExit) as exc:
+            message = "渲染参数无效" if isinstance(exc, SystemExit) else str(exc)
+            print(json.dumps({"event": "error", "message": message}, ensure_ascii=False), flush=True)
+        finally:
+            # Release compose()'s recursive closures and full-page buffers while idle.
+            gc.collect()
 
 
 if __name__ == "__main__":

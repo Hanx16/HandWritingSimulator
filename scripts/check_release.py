@@ -1,6 +1,7 @@
 """Check the portable archive before publishing it, without running the app."""
 from pathlib import Path
 import hashlib
+from itertools import zip_longest
 import json
 import sys
 import zipfile
@@ -15,14 +16,28 @@ expected = {
     profiles+'builtin_kaiti.json': 'models/release_profiles/builtin_kaiti.json',
     'resources/assets/paper_ruled.png': 'assets/paper_ruled.png',
     'resources/icon.ico': 'desktop/icon.ico',
-    'resources/experiments/priors/makemeahanzi/graphics.txt': 'experiments/priors/makemeahanzi/graphics.txt',
+    'resources/experiments/priors/makemeahanzi/COPYING': 'experiments/priors/makemeahanzi/COPYING',
+    'resources/experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT': 'experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT',
 }
+
+def check_prior(z):
+    path = 'experiments/priors/makemeahanzi/graphics.txt'
+    with (root/path).open('rb') as source, z.open('resources/'+path) as packed:
+        for i, (original, compact) in enumerate(zip_longest(source, packed)):
+            if not original or not compact:
+                raise ValueError('Prior length mismatch')
+            item, actual = json.loads(original), json.loads(compact)
+            if i == 0 and 'Arphic Public License' not in actual.pop('_notice', ''):
+                raise ValueError('Missing prior modification notice')
+            if actual != {k: item[k] for k in ('character', 'medians')}:
+                raise ValueError(f'Prior mismatch on line {i+1}')
 
 def check(archive):
     version = json.loads((root/'desktop/package.json').read_text(encoding='utf-8'))['version']
     if archive.name != f'HandWritingSimulator-{version}-win.zip':
         raise ValueError('Unexpected archive name')
     with zipfile.ZipFile(archive) as z:
+        check_prior(z)
         for name in ['HandWritingSimulator.exe','resources/UpdateWorker.exe','resources/app.asar','resources/engine/render_v2/render_v2.exe',
                      'resources/experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT']:
             if not z.getinfo(name).file_size:

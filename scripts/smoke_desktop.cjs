@@ -49,6 +49,39 @@ async function smoke() {
     assert.equal(coverage.procedural_counts.plot,4);
     assert.equal(coverage.icons,2);
     console.log('Built-in preview:', await win.textContent('#previewMeta'));
+    const repeat = await win.evaluate(async () => {
+      const api = window.hwApi;
+      const outcomes = [];
+      const unsubscribe = api.onRenderEvent(evt => {
+        if (['cancelled', 'error', 'done'].includes(evt.event)) outcomes.push(evt.event);
+      });
+      const submit = async opts => {
+        const finished = new Promise(resolve => {
+          const off = api.onRenderEvent(evt => {
+            if (['cancelled', 'error', 'done'].includes(evt.event)) {
+              off();
+              resolve(evt);
+            }
+          });
+        });
+        const { jobDir } = await api.startRender({content:'重复预览',...opts});
+        if (opts.cancel) await api.cancelRender();
+        return { jobDir, result:await finished };
+      };
+      try {
+        const a = await submit({});
+        const b = await submit({});
+        await submit({plotStyle:'invalid'});
+        await submit({content:'取消测试\n'.repeat(100),cancel:true});
+        const c = await submit({});
+        return {outcomes, paths:[a,b,c].map(job=>job.result.pages?.[0])};
+      } finally { unsubscribe(); }
+    });
+    assert.deepEqual(repeat.outcomes,['done','done','error','cancelled','done']);
+    assert.equal(new Set(repeat.paths).size,3);
+    const pages = repeat.paths.map(file=>require('node:fs').readFileSync(file));
+    assert(pages[0].equals(pages[1]) && pages[0].equals(pages[2]));
+    console.log('Repeated previews, error recovery, cancellation and restart OK');
     const stats = await win.evaluate(async () => {
       await window.hwApi.startCapture({ip:'127.0.0.1',port:18767,session:'smoke'});
       try { return await window.hwApi.pollCapture(); }
