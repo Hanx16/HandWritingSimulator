@@ -1,6 +1,6 @@
 {
   "name": "handwriting-simulator-desktop",
-  "version": "2.0.0-beta.2",
+  "version": "2.0.0",
   "private": true,
   "license": "MIT",
   "scripts": {

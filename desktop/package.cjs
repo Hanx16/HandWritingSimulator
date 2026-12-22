@@ -5,7 +5,7 @@ const {execFileSync} = require('node:child_process');
 const {version} = require('./package.json');
 const root = path.resolve(__dirname,'..');
 const output = path.join(root,'release','tauri');
-const engine = process.env.HWS_ENGINE_DIR || path.join(__dirname,'build_engine','render_v2');
+const engine = process.env.HWS_ENGINE_EXE || path.join(root,'renderer','native','target','release','render_v2.exe');
 const archive = path.join(output,'HandWritingSimulator-'+version+'-win.zip');
 
 // The 1.x updater checks for an ASAR even though WebView2 assets live in the EXE.
@@ -22,7 +22,7 @@ function legacyManifest() {
 
 async function pack() {
   if (require('./src-tauri/tauri.conf.json').version!==version) throw Error('Tauri version mismatch');
-  if (!fs.existsSync(path.join(engine,'render_v2.exe'))) throw Error('Build the Python renderer first.');
+  if (!fs.existsSync(engine)) throw Error('Build the Rust renderer first (npm run build:native).');
   fs.mkdirSync(output,{recursive:true});
   const folder=fs.mkdtempSync(path.join(output,'win-'));
   const resources=path.join(folder,'resources');
@@ -33,8 +33,8 @@ async function pack() {
       ['assets/paper_ruled.png','resources/assets/paper_ruled.png'],
       ['models/release_profiles/builtin_kaiti.json','resources/models/profiles/builtin_kaiti.json'],
       ['renderer/node_modules/mathjax/LICENSE','resources/mathjax/LICENSE'],
-      [engine,'resources/engine/render_v2']]) copy(from,to);
-  copy('renderer/native/target/release/hws_inference.dll','resources/engine/render_v2/hws_inference.dll');
+      [engine,'resources/engine/render_v2/render_v2.exe'],
+      ['renderer/native/THIRD_PARTY.txt','resources/engine/render_v2/THIRD_PARTY.txt']]) copy(from,to);
   for (const name of ['train_pipeline.py','split_a_cvae.py','split_b_unseen.py'])
     copy('experiments/'+name,'resources/training/'+name);
   for (const file of ['COPYING','APL']) {

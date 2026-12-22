@@ -43,7 +43,7 @@ impl Kernels {
                     n[i] = input[i] + reset[i] * rec[i];
                 }
             }
-            self.tanh.run(&mut candidate);
+            self.tanh(&mut candidate);
             for b in 0..batch {
                 let update = &gates[b * D + H..][..H];
                 let n = &candidate[b * H..][..H];
@@ -59,7 +59,6 @@ impl Kernels {
 
     pub fn bigru(
         &self,
-        worker: &mut Kernels,
         mut x: Vec<f32>,
         batch: usize,
         len: usize,
@@ -75,8 +74,7 @@ impl Kernels {
                 let mut backward = vec![0.; batch * len * D];
                 std::thread::scope(|scope| {
                     scope.spawn(|| {
-                        let ctx = &mut *worker;
-                        ctx.direction(&x, batch, len, &layer[4..], true, &mut backward);
+                        self.direction(&x, batch, len, &layer[4..], true, &mut backward);
                     });
                     self.direction(&x, batch, len, layer, false, &mut out);
                 });
@@ -116,7 +114,7 @@ impl Kernels {
                     *v = (*v - max) / 8.;
                 }
             }
-            self.exp.run(&mut scores);
+            self.exp(&mut scores);
             for row in scores.chunks_exact_mut(len) {
                 let total = sum(row);
                 for v in row {

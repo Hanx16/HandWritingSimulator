@@ -38,13 +38,16 @@ def check(archive):
         raise ValueError('Unexpected archive name')
     with zipfile.ZipFile(archive) as z:
         check_prior(z)
-        if z.testzip() or any(name in z.namelist() for name in ('chrome_100_percent.pak','icudtl.dat','node.exe','libEGL.dll')):
+        if z.testzip() or any(
+            name in z.namelist()
+            for name in ('chrome_100_percent.pak','icudtl.dat','node.exe','libEGL.dll','resources/engine/render_v2/hws_inference.dll')
+        ) or any('/_internal/' in n or n.lower().endswith(('python312.dll','python3.dll')) for n in z.namelist()):
             raise ValueError('Corrupt archive or obsolete runtime')
         for file in ('train_pipeline.py','split_a_cvae.py','split_b_unseen.py'):
             if z.read('resources/training/'+file) != (root/'experiments'/file).read_bytes():
                 raise ValueError(file)
         for name in ['HandWritingSimulator.exe','resources/UpdateWorker.exe','resources/app.asar','resources/engine/render_v2/render_v2.exe',
-                     'resources/engine/render_v2/hws_inference.dll',
+                     'resources/engine/render_v2/THIRD_PARTY.txt',
                      'resources/experiments/priors/makemeahanzi/APL/english/ARPHICPL.TXT']:
             if not z.getinfo(name).file_size:
                 raise ValueError(name)

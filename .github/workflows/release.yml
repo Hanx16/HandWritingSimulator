@@ -39,15 +39,11 @@ jobs:
       - run: rustup default stable-x86_64-pc-windows-msvc
       - run: npm ci --prefix renderer
       - run: npm ci --prefix desktop
-      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: cargo test --locked --manifest-path renderer/native/Cargo.toml
       - run: npm run build:native --prefix desktop
-      - run: python scripts/test_native_inference.py
       - run: node scripts/test_diagrams.cjs
-      - run: python scripts/test_sketch.py
       - run: python scripts/test_render_worker.py
       - run: python scripts/fetch_prior.py
-      - name: Freeze renderer
-        run: python -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
       - run: npm run build:release --prefix desktop
       - run: cargo test --release --locked --manifest-path desktop/src-tauri/Cargo.toml
       - run: node scripts/test_updates.cjs ${{ steps.meta.outputs.archive }}
@@ -62,10 +58,11 @@ jobs:
         shell: pwsh
         run: |
           $notes = @"
-          Windows x64 便携版。完整解压到可写目录，双击 HandWritingSimulator.exe。请确保系统已安装 WebView2 运行时。测试版请单独解压，升级前备份 userdata。
+          Windows x64 便携版。完整解压到可写目录，双击 HandWritingSimulator.exe。请确保系统已安装 Microsoft Edge WebView2 运行时（Windows 11 及已更新的 Windows 10 通常自带）。
 
-          • 使用 Tauri 2 和 Rust，界面和公式排版使用系统 WebView2。
-          • Split A 和 Split B 采用 Rust 原生推理，兼容已有 NPZ 权重，保留 Python 训练流程。
+          • 桌面端由 Electron 切换为 Tauri 2 + Rust，界面和公式排版使用系统 WebView2。
+          • 排版渲染与 Split A / Split B 推理全部重写为 Rust 原生实现（render_v2.exe），便携包大幅缩减且不再附带 Python 运行时，仅在本地模型训练时使用独立的 Python 与 PyTorch 环境。
+          • 已有 v1.1–v1.3 及 v2 测试版均支持在「关于与更新」中应用内原位更新并保留 userdata（升级前建议先备份 userdata，并确认系统已安装 WebView2 运行时）；从 v1.0 升级请先备份 userdata 后重新解压迁移。
 
           使用系统字体，不附带个人笔迹或训练模型。含 MakeMeAHanzi 公开笔顺数据与许可。程序未做 Windows 代码签名。
           "@

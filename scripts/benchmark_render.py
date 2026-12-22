@@ -37,7 +37,9 @@ def main():
     parser.add_argument("baseline", type=Path, help="Job directory with coverage.json, layout.json and PNGs")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--profile", type=Path)
-    parser.add_argument("--engine", type=Path, help="Optional packaged render_v2.exe")
+    parser.add_argument("--engine", type=Path,
+                        default=ROOT / "renderer/native/target/release/render_v2.exe",
+                        help="Path to render_v2.exe")
     args = parser.parse_args()
     saved = json.loads((args.baseline / "coverage.json").read_text("utf8"))
     cfg = saved["config"]
@@ -48,7 +50,7 @@ def main():
         argv.extend(["--" + key.replace("_", "-"), str(cfg[key])])
     if args.profile:
         argv.extend(["--profile", str(args.profile)])
-    cmd = [args.engine] if args.engine else [sys.executable, ROOT / "renderer/render_v2.py"]
+    cmd = [args.engine]
     with TemporaryDirectory() as tmp:
         start = perf_counter()
         with subprocess.Popen([*cmd, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -1,142 +1,30 @@
-//! Reuse the renderer's native ILP64 OpenBLAS and float32 vector kernels.
-//! No Python callbacks or Python objects are accessed during a decode.
-use std::ffi::c_void;
-
-type Gemm = unsafe extern "C" fn(
-    i32,
-    i32,
-    i32,
-    i64,
-    i64,
-    i64,
-    f32,
-    *const f32,
-    i64,
-    *const f32,
-    i64,
-    f32,
-    *mut f32,
-    i64,
-);
-type Gemv = unsafe extern "C" fn(
-    i32,
-    i32,
-    i64,
-    i64,
-    f32,
-    *const f32,
-    i64,
-    *const f32,
-    i64,
-    f32,
-    *mut f32,
-    i64,
-);
-type Loop = unsafe extern "C" fn(
-    *mut c_void,
-    *mut *mut f32,
-    *const isize,
-    *const isize,
-    *mut c_void,
-) -> i32;
-
-#[repr(C)]
-pub struct Unary {
-    apply: Loop,
-    context: *mut c_void,
-    aux: *mut c_void,
-}
-
-impl Unary {
-    pub fn run(&self, x: &mut [f32]) {
-        let mut args = [x.as_mut_ptr(); 2];
-        let len = x.len() as isize;
-        let strides = [4isize; 2];
-        // The host holds the versioned call-info capsule for this entire call.
-        let status = unsafe {
-            (self.apply)(
-                self.context,
-                args.as_mut_ptr(),
-                &len,
-                strides.as_ptr(),
-                self.aux,
-            )
-        };
-        assert_eq!(status, 0);
-    }
-}
-
-#[repr(C)]
-pub struct Kernels {
-    gemm: Gemm,
-    gemv: Gemv,
-    pub exp: Unary,
-    pub tanh: Unary,
-}
-
-// The host supplies independent GIL-free loops for each direction.
-// A worker has exclusive use of its own context until it joins.
-unsafe impl Send for Kernels {}
-
-const ROW_MAJOR: i32 = 101;
-const NORMAL: i32 = 111;
-const TRANSPOSE: i32 = 112;
-
+//! Portable Rust matrix multiplication with runtime CPU dispatch.
+pub struct Kernels;
 impl Kernels {
-    pub fn sigmoid(&self, x: &mut [f32]) {
-        for v in &mut *x {
-            *v = -v.clamp(-40., 40.);
-        }
-        self.exp.run(x);
-        for v in x {
-            *v = 1. / (1. + *v);
-        }
+    pub fn tanh(&self,x:&mut [f32]) {for v in x{*v=v.tanh();}}
+    pub fn exp(&self,x:&mut [f32]) {for v in x{*v=v.exp();}}
+    pub fn sigmoid(&self,x:&mut [f32]) {
+        for v in x{*v=1./(1.+(-v.clamp(-40.,40.)).exp());}
     }
-
-    // All matrices are contiguous row-major. Retain the vector path for
-    // singleton dimensions to match the reference's accumulation order.
-    pub fn product(&self, a: &[f32], b: &[f32], out: &mut [f32], k: usize, transpose: bool) {
-        let (m, n) = (a.len() / k, b.len() / k);
-        assert!(m > 0 && n > 0 && a.len() == m * k && b.len() == n * k && out.len() == m * n);
-        let (m, n, k) = (m as i64, n as i64, k as i64);
-        unsafe {
-            if transpose && (m == 1 || n == 1) {
-                let (w, x) = if m == 1 { (b, a) } else { (a, b) };
-                (self.gemv)(
-                    ROW_MAJOR,
-                    NORMAL,
-                    m * n,
-                    k,
-                    1.,
-                    w.as_ptr(),
-                    k,
-                    x.as_ptr(),
-                    1,
-                    0.,
-                    out.as_mut_ptr(),
-                    1,
-                );
-            } else {
-                (self.gemm)(
-                    ROW_MAJOR,
-                    NORMAL,
-                    if transpose { TRANSPOSE } else { NORMAL },
-                    m,
-                    n,
-                    k,
-                    1.,
-                    a.as_ptr(),
-                    k,
-                    b.as_ptr(),
-                    if transpose { k } else { n },
-                    0.,
-                    out.as_mut_ptr(),
-                    n,
-                );
+    pub fn product(&self,a:&[f32],b:&[f32],out:&mut [f32],k:usize,transpose:bool){
+        let (m,n)=(a.len()/k,b.len()/k);
+        assert!(m>0 && n>0 && a.len()==m*k && b.len()==n*k && out.len()==m*n);
+        if transpose && (m==1 || n==1) {
+            let (w,x)=if m==1 {(b,a)} else {(a,b)};
+            for (row,dst) in w.chunks_exact(k).zip(out){
+                let mut accum=[0.;8];
+                for (a,b) in row.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0){
+                    for j in 0..8 {accum[j]+=a[j]*b[j];}
+                }
+                *dst=accum.iter().sum();
+                for j in k/8*8..k{*dst+=row[j]*x[j];}
             }
+        }else{
+            let (rs,cs)=if transpose {(1,k as isize)}else{(n as isize,1)};
+            // Both complete input matrices are contiguous, with disjoint output.
+            unsafe {matrixmultiply::sgemm(m,k,n,1.,a.as_ptr(),k as isize,1,b.as_ptr(),rs,cs,0.,out.as_mut_ptr(),n as isize,1);}
         }
     }
-
     pub fn linear(&self, x: &[f32], batch: usize, weights: &[&[f32]]) -> Vec<f32> {
         let (w, b) = (weights[0], weights[1]);
         let k = w.len() / b.len();

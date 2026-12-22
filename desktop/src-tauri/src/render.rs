@@ -21,18 +21,19 @@ impl Renderer {
     }
 
     fn launch(&mut self, app: &AppHandle, p: &Paths) -> Result<()> {
-        let mut cmd = if PACKAGED {
-            command(p.resources.join("engine/render_v2/render_v2.exe"))
+        let exe = if PACKAGED {
+            p.resources.join("engine/render_v2/render_v2.exe")
         } else {
-            let mut c = command(p.root.join(".venv/Scripts/python.exe"));
-            c.args(["-u", "-X", "utf8", "renderer/render_v2.py"]);
-            c
+            let release = p.root.join("renderer/native/target/release/render_v2.exe");
+            if release.is_file() {
+                release
+            } else {
+                p.root.join("renderer/native/target/debug/render_v2.exe")
+            }
         };
-        let mut child = cmd
+        let mut child = command(exe)
             .arg("--worker")
             .current_dir(&p.resources)
-            .env("OPENBLAS_NUM_THREADS", "1")
-            .env("PYTHONUTF8", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

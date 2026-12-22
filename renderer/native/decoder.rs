@@ -1,10 +1,9 @@
 //! Forward pass for the two trajectory CVAEs exported by train_pipeline.py.
-mod layers;
-mod math;
 
-use layers::D;
-use math::Kernels;
-use std::slice;
+
+use crate::layers::D;
+use crate::math::Kernels;
+
 
 const Z: usize = 16;
 const EMB: usize = 48;
@@ -77,16 +76,16 @@ fn smooth(values: &mut Vec<f32>, up: &[f32], len: usize, passes: usize) {
 }
 
 impl Kernels {
-    fn decode(
+    pub fn decode(
         &self,
-        worker: &mut Kernels,
+
         prior: bool,
         tensors: &[&[f32]],
         out_xy: &mut [f32],
         out_up: &mut [f32],
     ) {
         let (xy, up, condition, z) = (tensors[0], tensors[1], tensors[2], tensors[3]);
-        // Tensor order is defined in native_models.weight_shapes.
+        // Tensor order is defined in model::load.
         let w = &tensors[4..];
         let batch = z.len() / Z;
         let len = up.len() / batch;
@@ -102,7 +101,7 @@ impl Kernels {
             }
             x
         };
-        let mut encoded = self.bigru(worker, input, batch, len, &w[..16]);
+        let mut encoded = self.bigru( input, batch, len, &w[..16]);
         if prior {
             for seq in encoded.chunks_exact_mut(len * D) {
                 self.attention(seq, len, &w[44..]);
@@ -128,10 +127,10 @@ impl Kernels {
             }
         }
         let mut affine = self.head(&global, 1, &w[32..]);
-        self.tanh.run(&mut affine);
-        let decoded = self.bigru(worker, decoder, batch, len, &w[16..32]);
+        self.tanh(&mut affine);
+        let decoded = self.bigru( decoder, batch, len, &w[16..32]);
         let mut disp = self.head(&decoded, batch, &w[36..]);
-        self.tanh.run(&mut disp);
+        self.tanh(&mut disp);
         for v in &mut disp {
             *v *= if prior { 0.36 } else { 0.38 };
         }
@@ -156,7 +155,7 @@ impl Kernels {
         if prior {
             self.sigmoid(&mut logits);
         } else {
-            self.tanh.run(&mut logits);
+            self.tanh(&mut logits);
         }
         for (i, &pen) in up.iter().enumerate() {
             let last = i % len == len - 1;
@@ -184,39 +183,3 @@ impl Kernels {
     }
 }
 
-#[repr(C)]
-pub struct Tensor {
-    data: *const f32,
-    len: usize,
-}
-
-/// # Safety
-/// The host owns the kernel pointers, contiguous float32 inputs and disjoint
-/// outputs (2 * points and points float32 values) until this call returns.
-/// Both kernel sets must have separate, GIL-free vector loop contexts.
-#[no_mangle]
-pub unsafe extern "C" fn hws_decode_v1(
-    kernels: &Kernels,
-    worker: *mut Kernels,
-    prior: bool,
-    tensors: *const Tensor,
-    count: usize,
-    points: usize,
-    xy: *mut f32,
-    up: *mut f32,
-) -> i32 {
-    std::panic::catch_unwind(|| {
-        let arrays: Vec<_> = slice::from_raw_parts(tensors, count)
-            .iter()
-            .map(|t| slice::from_raw_parts(t.data, t.len))
-            .collect();
-        kernels.decode(
-            &mut *worker,
-            prior,
-            &arrays,
-            slice::from_raw_parts_mut(xy, 2 * points),
-            slice::from_raw_parts_mut(up, points),
-        );
-    })
-    .map_or(-1, |_| 0)
-}

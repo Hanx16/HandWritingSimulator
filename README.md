@@ -2,9 +2,9 @@
 
 将中文文本和 LaTeX 公式排成横格手写页，导出为 PDF、PNG 或多页图片压缩包。Windows 桌面工作台集成了渲染、平板笔迹采集和本地模型训练。
 
-**v2.0.0-beta.2 开发分支 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
+**v2.0.0 · Windows x64 · [MIT](LICENSE) · [完整使用指南](docs/USER_GUIDE.md) · [AI 提示词](AI_PROMPT.md)**
 
-[下载旧版 v1.3 Windows x64 便携包](https://github.com/Hanx16/HandWritingSimulator/releases/tag/v1.3)　选择 `HandWritingSimulator-1.3.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`。已有 v1.1 或 v1.2 系列的用户可直接在「关于与更新」中检查更新。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
+[下载 Windows x64 便携包](https://github.com/Hanx16/HandWritingSimulator/releases/latest)　选择 `HandWritingSimulator-2.0.0-win.zip`，完整解压到可写文件夹，双击 `HandWritingSimulator.exe`（需系统已安装 Microsoft Edge WebView2 运行时，Windows 11 及已更新的 Windows 10 通常自带）。已有 v1.1–v1.3 或 v2 测试版的用户可直接在「关于与更新」中检查并原位更新，自动保留 `userdata`。从 v1.0 升级请先备份旧版 `userdata`，解压新版后再迁移。
 
 ![使用系统字体生成的数学笔记示例](docs/demo.png)
 
@@ -61,32 +61,28 @@ output out label="V_o"
 
 ## 从源码运行
 
-准备 Windows 10/11 x64、WebView2 Runtime、Rust stable MSVC、Visual Studio C++ 构建工具、Windows SDK、Python 3.12、Node.js 24 和 npm。请安装 Windows 中文字体，推荐楷体和微软雅黑。以下命令在仓库根目录使用 PowerShell 执行。
+准备 Windows 10/11 x64、WebView2 Runtime、Rust stable MSVC、Visual Studio C++ 构建工具、Windows SDK、Node.js 24 和 npm（仅本地训练或运行校验脚本时需要 Python 3.12）。请安装 Windows 中文字体，推荐楷体和微软雅黑。以下命令在仓库根目录使用 PowerShell 执行。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 npm.cmd ci --prefix renderer
 npm.cmd ci --prefix desktop
 npm.cmd start --prefix desktop
 ```
 
-首次安装需要联网下载依赖并编译 Rust 桌面端。启动后，点击「载入示例」，选择「内置标准正楷」，点击「开始生成手写页」。再次启动可以双击 `desktop/start.cmd`。
+首次安装需要联网下载依赖并编译 Rust 桌面端与原生渲染器。启动后，点击「载入示例」，选择「内置标准正楷」，点击「开始生成手写页」。再次启动可以双击 `desktop/start.cmd`。
 
 ## 能做什么
 
 - **文档排版**　按行读取 Markdown 文本，解析单美元符号包裹的数学式，支持分式、根式、上下标、矩阵和方程组。用逐列轮廓检测避开相邻行的墨迹。暂不支持完整 Markdown 语法。
-- **书写效果**　调节墨色、透明度、笔宽、字距、扰动和纸张。可固定随机种子。桌面端使用 系统 WebView2 和 MathJax 排版，Python、NumPy 和 Pillow 渲染。
+- **书写效果**　调节墨色、透明度、笔宽、字距、扰动和纸张。可固定随机种子。桌面端使用系统 WebView2 和 MathJax 排版，Rust 原生引擎 `render_v2.exe` 负责渲染与导出 PNG/PDF/ZIP。
 - **素材采集**　在可信局域网内用平板扫码书写，可选触控笔过滤、断点续写、撤销和回放。记录坐标、时间及设备可提供的压感、倾角。使用 SQLite 保存，可导出 JSONL。
-- **个人模型**　用自己的单字符样本训练轨迹变化模型，也可利用汉字笔顺先验尝试生成未见字。训练使用 Python 和 PyTorch，Split A 和 Split B 默认由 Rust 推理。已有 NPZ 模型可直接使用。仅导入可信来源的模型。
+- **个人模型**　用自己的单字符样本训练轨迹变化模型，也可利用汉字笔顺先验尝试生成未见字。训练保留 Python 和 PyTorch，Split A 和 Split B 推理与页面渲染全部在 Rust 中执行。已有 NPZ 模型可直接使用。仅导入可信来源的模型。
 
-## 2.0 开发分支 · 第二阶段
+## v2.0 纯 Rust 渲染与 Tauri 2 桌面端
 
-Tauri 2 使用系统 WebView2 加载原有 HTML、CSS 和 JavaScript。Rust 管理文件、渲染任务、SQLite 采集服务、训练进程和更新。便携版使用自带的 Python 渲染器，无需另装 Python 或 Node.js。桌面端按需启动 `render_v2 --worker`，每行输入一组 JSON 格式的命令行参数，输出逐行 JSON 事件。原有单次命令行用法保持可用。训练仍由独立的 Python 和 PyTorch 环境完成。
+Tauri 2 使用系统 WebView2 加载原有 HTML、CSS 和 JavaScript。Rust 管理文件、渲染任务、SQLite 采集服务、训练进程和更新。桌面端按需启动原生编译的 `render_v2.exe --worker`，每行输入一组 JSON 格式的命令行参数，输出逐行 JSON 事件。便携版不再打包 Python 运行时或 PyInstaller 目录；仅在本地训练个人模型时使用独立的 Python 和 PyTorch 环境。
 
-Windows x64 版在启动开发环境或打包时自动构建 `renderer/native`。渲染器读取原有 NPZ 权重、标签和参考笔迹，按原有顺序抽取随机数。Rust 库执行双向 GRU、注意力、轨迹变换及抬笔预测，复用 NumPy 提供的 OpenBLAS 和向量函数。标准模型无需转换或重训。缺少原生库、数学库接口不兼容或模型维度不匹配时，自动切回原有 NumPy 实现。内置正楷和直接取样的笔迹无需模型推理。
-
-桌面渲染进程使用单线程 OpenBLAS，批量推理时 Rust 并行计算 GRU 的两个方向。进程复用最近一个档位的模型和最多 1024 批推理结果。更换档位或模型文件发生变化时重新加载。每次渲染按种子重置随机状态，命中缓存也照常抽取随机数。取消渲染、退出应用或空闲 5 分钟会释放进程及缓存。缓存仅存于内存，任务目录的 `coverage.json` 记录已加载模型的后端 `inference_backend`、本次推理耗时 `inference_seconds` 和缓存统计 `inference_cache`。
+`renderer/native` 直接编译为独立可执行文件 `render_v2.exe`，完整负责 Split A / Split B 双向 GRU 与注意力推理、NPZ 权重加载、Python/NumPy 兼容随机序列、手绘图表/电路/框图生成、FreeType 系统字体回退、4 倍抗锯齿光栅化以及 PNG/PDF/ZIP 输出。渲染进程复用最近一个档位的模型和最多 1024 批推理结果；更换档位或模型文件发生变化时自动重新加载。取消渲染、退出应用或空闲 5 分钟会释放进程及缓存。任务目录的 `coverage.json` 记录渲染后端 `renderer`、模型后端 `inference_backend`、本次推理耗时 `inference_seconds` 和缓存统计 `inference_cache`。
 
 ## 可选笔顺数据
 
@@ -106,25 +102,16 @@ Windows x64 版在启动开发环境或打包时自动构建 `renderer/native`�
 node capture/smoke.cjs
 node scripts/test_diagrams.cjs
 node scripts/test_updates.cjs
-.\.venv\Scripts\python.exe scripts/test_sketch.py
-.\.venv\Scripts\python.exe scripts/test_render_worker.py
+cargo test --locked --manifest-path renderer/native/Cargo.toml
 npm.cmd run build:native --prefix desktop
-.\.venv\Scripts\python.exe scripts/test_native_inference.py
-.\.venv\Scripts\python.exe renderer/render_v2.py examples/demo.md output/demo
-.\.venv\Scripts\python.exe scripts/benchmark_render.py output/demo
-.\.venv\Scripts\python.exe renderer/render_v2.py examples/diagrams.md output/diagrams
+python scripts/test_render_worker.py
 ```
 
-`benchmark_render.py` 复用已有任务的排版和参数，在临时目录中连续渲染两次，报告首张预览、总耗时和相对原样张的变化像素数。计时包含文件输出，跳过 MathJax 排版。冷、热两次 PNG 必须逐字节一致。可用 `--profile`、`--root` 和 `--engine` 指定原档位、资源根目录和打包版引擎。对照旧版时保留原任务目录及源文件。
+`benchmark_render.py` 复用已有任务的排版和参数，在临时目录中连续渲染两次，报告首张预览、总耗时和相对原样张的变化像素数。计时包含文件输出，跳过 MathJax 排版。冷、热两次 PNG 必须逐字节一致。可用 `--profile`、`--root` 和 `--engine` 指定原档位、资源根目录和引擎路径。
 
-要对照同一份个人模型，可分别设置 `$env:HWS_INFERENCE="numpy"` 和 `$env:HWS_INFERENCE="rust"` 后运行上述基准。后者在无法使用原生实现时直接报错。运行 `Remove-Item Env:HWS_INFERENCE` 恢复自动选择。
-
-构建 Windows 便携版需使用 Windows 10/11 自带的 .NET Framework 4.x C# 编译器构建更新助手。建议使用独立的轻量渲染环境，避免把训练依赖带入包内。
+构建 Windows 便携版需使用 Windows 10/11 自带的 .NET Framework 4.x C# 编译器构建更新助手，不再需要 PyInstaller：
 
 ```powershell
-python -m venv .pack_venv
-.\.pack_venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
-.\.pack_venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --name render_v2 --distpath desktop/build_engine --workpath tmp/pyi_work --specpath tmp --paths renderer renderer/render_v2.py
 npm.cmd run build:release --prefix desktop
 cargo test --locked --release --manifest-path desktop/src-tauri/Cargo.toml
 $exe = Get-ChildItem release/tauri/win-*/HandWritingSimulator.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
